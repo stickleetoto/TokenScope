@@ -1,7 +1,8 @@
-"""JSON export helpers."""
+"""JSON and CSV export helpers."""
 
 from __future__ import annotations
 
+import csv
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -45,4 +46,25 @@ def export_summary(summary: ScanSummary, destination: str | Path, encoding_label
         json.dumps(payload, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
+    return output_path
+
+
+def _spreadsheet_text(value: str) -> str:
+    """Neutralize formula-like text when a CSV is opened in a spreadsheet."""
+    if value.startswith(("\t", "\r", "\n")) or value.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
+
+def export_csv(summary: ScanSummary, destination: str | Path, encoding_label: str) -> Path:
+    """Export the full scan as an Excel-friendly UTF-8 CSV, without file contents."""
+    output_path = Path(destination).expanduser().resolve()
+    with output_path.open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["path", "tokens", "characters", "bytes", "tokenizer"])
+        for item in summary.files:
+            writer.writerow([
+                _spreadsheet_text(item.path), item.token_count, item.character_count,
+                item.size_bytes, _spreadsheet_text(encoding_label),
+            ])
     return output_path

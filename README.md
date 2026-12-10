@@ -2,7 +2,7 @@
 
 **Know your tokens.** TokenScope is a local-first desktop utility for inspecting how many tokens your project files contain before you send them to an AI model or coding agent.
 
-> v0.1.2 adds extension filtering and live context-budget updates to the initial local inspection foundation. TokenScope scans local text files, counts them with an explicitly selected tokenizer, shows a per-file breakdown, and exports a JSON report.
+> v0.1.3 adds CSV export and selected-file token totals to the initial local inspection foundation. TokenScope scans local text files, counts them with an explicitly selected tokenizer, shows a per-file breakdown, and exports a JSON report.
 
 ## Features
 
@@ -13,7 +13,8 @@
 - Change the context budget after scanning to instantly see remaining or excess tokens.
 - Use OpenAI `o200k_base`, `cl100k_base`, or `p50k_base` encodings through `tiktoken`.
 - Optionally load a local Hugging Face `tokenizer.json` file.
-- Export scan results to JSON.
+- Select multiple visible files (Ctrl/Shift or Select visible files) to see their combined tokens and budget usage. Changing filters clears the selection.
+- Export the full scan to JSON or CSV (UTF-8 with BOM). CSV contains metadata only, and formula-like text is prefixed with an apostrophe for spreadsheet safety.
 - Skip common generated folders, binary files, large files, and common secret/config files by default.
 
 ## Important accuracy note
@@ -79,7 +80,8 @@ These are defaults for v0.1; configurable include/exclude rules are planned.
 - [x] OpenAI tokenizer encodings
 - [x] Local Hugging Face tokenizer support
 - [x] Context-budget indicator
-- [x] JSON export
+- [x] JSON and CSV export
+- [x] Selected-file token totals
 - [x] Basic tests
 - [x] Live file-path and extension filtering
 - [x] Live context-budget updates

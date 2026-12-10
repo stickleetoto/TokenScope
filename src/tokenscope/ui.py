@@ -1,4 +1,4 @@
-"""PySide6 desktop interface for TokenScope v0.1.2."""
+"""PySide6 desktop interface for TokenScope v0.1.3."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QComboBox,
     QFileDialog,
@@ -26,7 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from .budget import budget_usage
-from .exporter import export_summary
+from .exporter import export_csv, export_summary
 from .filtering import available_extensions, filter_files
 from .models import ScanSummary
 from .tokenizers import (
@@ -98,6 +99,10 @@ class MainWindow(QMainWindow):
         self.export_button.setEnabled(False)
         self.export_button.clicked.connect(self._export_json)
         header.addWidget(self.export_button)
+        self.csv_button = QPushButton("Export CSV")
+        self.csv_button.setEnabled(False)
+        self.csv_button.clicked.connect(self._export_csv)
+        header.addWidget(self.csv_button)
         root.addLayout(header)
 
         controls = QFrame()
@@ -197,6 +202,7 @@ class MainWindow(QMainWindow):
         self.table.sortItems(1, Qt.SortOrder.DescendingOrder)
         self.table.setAlternatingRowColors(True)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.horizontalHeader().setStretchLastSection(False)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -204,6 +210,20 @@ class MainWindow(QMainWindow):
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         root.addWidget(self.table, 1)
+
+        selection_row = QHBoxLayout()
+        self.selection_label = QLabel("0 selected · 0 tokens")
+        self.selection_label.setObjectName("SectionLabel")
+        selection_row.addWidget(self.selection_label, 1)
+        self.select_visible_button = QPushButton("Select visible files")
+        self.select_visible_button.clicked.connect(self.table.selectAll)
+        self.select_visible_button.setEnabled(False)
+        selection_row.addWidget(self.select_visible_button)
+        clear_selection_button = QPushButton("Clear selection")
+        clear_selection_button.clicked.connect(self.table.clearSelection)
+        selection_row.addWidget(clear_selection_button)
+        root.addLayout(selection_row)
+        self.table.itemSelectionChanged.connect(self._refresh_selection)
 
         footer = QHBoxLayout()
         self.status_label = QLabel("Ready · Files are analyzed locally on this device.")
@@ -216,6 +236,7 @@ class MainWindow(QMainWindow):
 
         self.setCentralWidget(central)
         self.budget_spin.valueChanged.connect(self._refresh_budget)
+        self.budget_spin.valueChanged.connect(self._refresh_selection)
 
     def _apply_style(self) -> None:
         self.setStyleSheet(
@@ -302,6 +323,7 @@ class MainWindow(QMainWindow):
 
         self._summary = None
         self.export_button.setEnabled(False)
+        self.csv_button.setEnabled(False)
         self.scan_button.setEnabled(False)
         self._filter_table()
         for card in (self.tokens_card, self.files_card, self.chars_card):
@@ -363,6 +385,17 @@ class MainWindow(QMainWindow):
             f"{len(visible):,} / {len(files):,} files · {visible_tokens:,} tokens"
         )
 
+        self.select_visible_button.setEnabled(bool(visible))
+        self._refresh_selection()
+
+    def _refresh_selection(self, _value: int | None = None) -> None:
+        rows = self.table.selectionModel().selectedRows(1)
+        total = sum(int(index.data(Qt.ItemDataRole.UserRole) or 0) for index in rows)
+        percent = budget_usage(total, self.budget_spin.value())
+        self.selection_label.setText(
+            f"{len(rows):,} selected · {total:,} tokens · {percent:.1f}% of budget"
+        )
+
     def _refresh_budget(self, _value: int | None = None) -> None:
         if self._summary is None:
             self.budget_card.set_value("—")
@@ -402,6 +435,7 @@ class MainWindow(QMainWindow):
             f"{warning_text}"
         )
         self.export_button.setEnabled(True)
+        self.csv_button.setEnabled(True)
 
     def _on_scan_failed(self, message: str) -> None:
         self.status_label.setText("Analysis failed.")
@@ -428,6 +462,21 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Export failed", str(exc))
             return
         self.status_label.setText(f"Report saved: {output}")
+
+    def _export_csv(self) -> None:
+        if self._summary is None:
+            return
+        filename, _ = QFileDialog.getSaveFileName(
+            self, "Export full scan as CSV", "tokenscope-report.csv", "CSV files (*.csv)"
+        )
+        if not filename:
+            return
+        try:
+            output = export_csv(self._summary, filename, self._tokenizer_label)
+        except OSError as exc:
+            QMessageBox.critical(self, "Export failed", str(exc))
+            return
+        self.status_label.setText(f"CSV report saved: {output}")
 
     @staticmethod
     def _format_bytes(value: int) -> str:
