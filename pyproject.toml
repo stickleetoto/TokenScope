@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tokenscope"
+version = "0.1.0"
+description = "Local-first token inspection for project files and folders."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "TokenScope Contributors" }]
+dependencies = [
+  "PySide6>=6.7",
+  "tiktoken>=0.7",
+]
+
+[project.optional-dependencies]
+huggingface = ["tokenizers>=0.20"]
+dev = ["pytest>=8.0", "ruff>=0.6"]
+
+[project.scripts]
+tokenscope = "tokenscope.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
