@@ -2,11 +2,13 @@
 
 **Know your tokens.** TokenScope is a local-first desktop utility for inspecting how many tokens your project files contain before you send them to an AI model or coding agent.
 
-> v0.1.3 adds CSV export and selected-file token totals to the initial local inspection foundation. TokenScope scans local text files, counts them with an explicitly selected tokenizer, shows a per-file breakdown, and exports a JSON report.
+> v0.1.4 adds recent folders, saved preferences, and folder drag and drop to the initial local inspection foundation. TokenScope scans local text files, counts them with an explicitly selected tokenizer, shows a per-file breakdown, and exports a JSON report.
 
 ## Features
 
 - Scan a folder recursively without uploading file contents.
+- Drop a single local folder onto the window to select it; scanning requires clicking Analyze project.
+- Remember up to 10 successfully scanned folders, tokenizer choices, and the context budget locally using Qt settings.
 - Show total tokens, text-file count, character count, and context-budget usage.
 - Sort files by token count to find the largest context contributors.
 - Filter scanned files by case-insensitive filename, relative path, or extension. The filtered table shows its own token subtotal; JSON export and project totals still cover the full scan.
@@ -85,6 +87,8 @@ These are defaults for v0.1; configurable include/exclude rules are planned.
 - [x] Basic tests
 - [x] Live file-path and extension filtering
 - [x] Live context-budget updates
+- [x] Recent folders and saved preferences
+- [x] Folder drag and drop
 
 ### Next
 

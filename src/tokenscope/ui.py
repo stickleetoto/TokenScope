@@ -1,10 +1,10 @@
-"""PySide6 desktop interface for TokenScope v0.1.3."""
+"""PySide6 desktop interface for TokenScope v0.1.4."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -30,6 +30,7 @@ from .budget import budget_usage
 from .exporter import export_csv, export_summary
 from .filtering import available_extensions, filter_files
 from .models import ScanSummary
+from .preferences import dropped_folder, recent_folders
 from .tokenizers import (
     OPENAI_ENCODINGS,
     TokenizerUnavailable,
@@ -68,8 +69,11 @@ class MetricCard(QFrame):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self) -> None:
+    def __init__(self, settings: QSettings | None = None) -> None:
         super().__init__()
+        self._settings = settings if settings is not None else QSettings("TokenScope", "TokenScope")
+        self._recent_folders: list[str] = []
+        self.setAcceptDrops(True)
         self.setWindowTitle("TokenScope")
         self.resize(1120, 760)
         self._worker: ScanWorker | None = None
@@ -78,6 +82,7 @@ class MainWindow(QMainWindow):
         self._local_tokenizer_path = ""
         self._build_ui()
         self._apply_style()
+        self._load_preferences()
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -113,11 +118,16 @@ class MainWindow(QMainWindow):
 
         folder_row = QHBoxLayout()
         self.folder_edit = QLineEdit()
-        self.folder_edit.setPlaceholderText("Choose a project folder…")
+        self.folder_edit.setPlaceholderText("Choose or drop a project folder…")
+        self.folder_edit.setAcceptDrops(False)
         browse_button = QPushButton("Browse")
         browse_button.clicked.connect(self._browse_folder)
         folder_row.addWidget(self.folder_edit, 1)
         folder_row.addWidget(browse_button)
+        self.recent_combo = QComboBox()
+        self.recent_combo.setMaximumWidth(280)
+        self.recent_combo.activated.connect(self._choose_recent_folder)
+        folder_row.addWidget(self.recent_combo)
         controls_layout.addLayout(folder_row)
 
         options_row = QHBoxLayout()
@@ -197,6 +207,7 @@ class MainWindow(QMainWindow):
         root.addLayout(filter_row)
 
         self.table = QTableWidget(0, 4)
+        self.table.setAcceptDrops(False)
         self.table.setHorizontalHeaderLabels(["File", "Tokens", "Characters", "Size"])
         self.table.setSortingEnabled(True)
         self.table.sortItems(1, Qt.SortOrder.DescendingOrder)
@@ -278,6 +289,78 @@ class MainWindow(QMainWindow):
             QProgressBar::chunk { background: #3977d5; border-radius: 5px; }
             """
         )
+
+    def _load_preferences(self) -> None:
+        stored = self._settings.value("recent_folders", [], type=list)
+        self._recent_folders = recent_folders([item for item in stored if isinstance(item, str)])
+        self._refresh_recent_folders()
+        if self._recent_folders:
+            self.folder_edit.setText(self._recent_folders[0])
+        profile = self._settings.value("tokenizer", "o200k_base", type=str)
+        index = self.tokenizer_combo.findData(profile)
+        if index >= 0:
+            self.tokenizer_combo.setCurrentIndex(index)
+        self._local_tokenizer_path = self._settings.value("local_tokenizer", "", type=str)
+        if self._local_tokenizer_path and Path(self._local_tokenizer_path).is_file():
+            self.local_tokenizer_button.setText(Path(self._local_tokenizer_path).name)
+        else:
+            self._local_tokenizer_path = ""
+        try:
+            budget = int(self._settings.value("budget", 128_000))
+        except (TypeError, ValueError):
+            budget = 128_000
+        self.budget_spin.setValue(budget)
+
+    def _save_preferences(self) -> None:
+        self._settings.setValue("recent_folders", self._recent_folders)
+        self._settings.setValue("tokenizer", self.tokenizer_combo.currentData())
+        self._settings.setValue("local_tokenizer", self._local_tokenizer_path)
+        self._settings.setValue("budget", self.budget_spin.value())
+        self._settings.sync()
+
+    def _refresh_recent_folders(self) -> None:
+        self.recent_combo.clear()
+        self.recent_combo.addItem("Recent folders", None)
+        for folder in self._recent_folders:
+            self.recent_combo.addItem(folder, folder)
+        self.recent_combo.setEnabled(bool(self._recent_folders))
+
+    def _choose_recent_folder(self, index: int) -> None:
+        folder = self.recent_combo.itemData(index)
+        if folder and Path(folder).is_dir():
+            self.folder_edit.setText(folder)
+        self.recent_combo.setCurrentIndex(0)
+
+    def _drop_folder(self, event) -> str | None:
+        if self._worker is not None or not event.mimeData().hasUrls():
+            return None
+        urls = event.mimeData().urls()
+        if not all(url.isLocalFile() for url in urls):
+            return None
+        return dropped_folder([url.toLocalFile() for url in urls])
+
+    def dragEnterEvent(self, event) -> None:
+        if self._drop_folder(event) is not None:
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event) -> None:
+        folder = self._drop_folder(event)
+        if folder is not None:
+            self.folder_edit.setText(folder)
+            self.status_label.setText("Folder selected. Click Analyze project to scan.")
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def closeEvent(self, event) -> None:
+        if self._worker is not None:
+            self.status_label.setText("A scan is running. Close after it finishes.")
+            event.ignore()
+            return
+        self._save_preferences()
+        super().closeEvent(event)
 
     def _browse_folder(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Choose project folder")
@@ -419,6 +502,9 @@ class MainWindow(QMainWindow):
 
     def _on_scan_completed(self, summary: ScanSummary) -> None:
         self._summary = summary
+        self._recent_folders = recent_folders(self._recent_folders, summary.root)
+        self._refresh_recent_folders()
+        self._save_preferences()
         self.tokens_card.set_value(f"{summary.total_tokens:,}")
         self.files_card.set_value(f"{summary.file_count:,}")
         self.chars_card.set_value(f"{summary.total_characters:,}")
@@ -426,6 +512,7 @@ class MainWindow(QMainWindow):
         self._reset_extension_filter()
         self._filter_table()
 
+        self.result_label.setToolTip(summary.root)
         self.result_label.setText(
             f"{summary.file_count:,} files · {summary.skipped_files:,} skipped · {self._tokenizer_label}"
         )
