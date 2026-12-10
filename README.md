@@ -2,7 +2,7 @@
 
 **Know your tokens.** TokenScope is a local-first desktop utility for inspecting how many tokens your project files contain before you send them to an AI model or coding agent.
 
-> v0.1.4 adds recent folders, saved preferences, and folder drag and drop to the initial local inspection foundation. TokenScope scans local text files, counts them with an explicitly selected tokenizer, shows a per-file breakdown, and exports a JSON report.
+> v0.1.5 adds headless CLI inspection to the initial local inspection foundation. TokenScope scans local text files, counts them with an explicitly selected tokenizer, shows a per-file breakdown, and exports a JSON report.
 
 ## Features
 
@@ -59,6 +59,30 @@ To enable local Hugging Face tokenizer files:
 python -m pip install -e ".[huggingface]"
 ```
 
+## CLI (no GUI launch)
+
+After installing TokenScope, run:
+
+```bash
+tokenscope scan src/tokenscope/scanner.py
+tokenscope scan . --encoding o200k_base --budget 128000
+tokenscope scan . --json
+tokenscope scan . --budget 32000 --fail-over-budget
+tokenscope scan . --tokenizer-json /path/to/tokenizer.json --json
+```
+
+`python -m tokenscope scan ...` is equivalent. Without arguments, the original
+GUI opens. Use `tokenscope --help` for usage. JSON reports go to stdout; no
+file contents are included. Redirect stdout to a file to save a report.
+Exit codes: 0 = successful scan, 1 = inspection error or skipped explicit file,
+2 = invalid arguments, 3 = exceeded the budget with `--fail-over-budget`.
+The CLI shares the normal file exclusions and 2 MiB file limit. Directory
+scans omit prefiltered paths from skipped counts; inspect the scope and warnings
+before interpreting totals as a complete project count. File contents stay
+local; tiktoken may download its vocabulary on first use.
+The CLI itself does not import PySide6, although the default package installation
+still includes the GUI dependency.
+
 ## Development
 
 ```bash
@@ -89,6 +113,7 @@ These are defaults for v0.1; configurable include/exclude rules are planned.
 - [x] Live context-budget updates
 - [x] Recent folders and saved preferences
 - [x] Folder drag and drop
+- [x] Headless CLI for file/folder inspection
 
 ### Next
 

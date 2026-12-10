@@ -10,11 +10,9 @@ from pathlib import Path
 from .models import ScanSummary
 
 
-def export_summary(summary: ScanSummary, destination: str | Path, encoding_label: str) -> Path:
-    """Write a scan summary to JSON and return the output path."""
-
-    output_path = Path(destination).expanduser().resolve()
-    payload = {
+def summary_payload(summary: ScanSummary, encoding_label: str) -> dict:
+    """Build the shared JSON report for both the GUI and CLI."""
+    return {
         "tool": "TokenScope",
         "schema_version": 1,
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -42,8 +40,13 @@ def export_summary(summary: ScanSummary, destination: str | Path, encoding_label
         ],
         "warnings": list(summary.warnings),
     }
+
+
+def export_summary(summary: ScanSummary, destination: str | Path, encoding_label: str) -> Path:
+    """Write a scan summary to JSON and return the output path."""
+    output_path = Path(destination).expanduser().resolve()
     output_path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2),
+        json.dumps(summary_payload(summary, encoding_label), ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
     return output_path

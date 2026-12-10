@@ -34,21 +34,43 @@ class ProjectScanner:
         if not root_path.is_dir():
             raise ValueError(f"Project path is not a directory: {root_path}")
 
+        return self._scan_paths(root_path, self._iter_files(root_path), progress)
+
+    def scan_file(self, filename: str | Path) -> ScanSummary:
+        """Inspect one regular file, retaining the normal file exclusions."""
+        candidate = Path(filename).expanduser()
+        if candidate.is_symlink() or not candidate.is_file():
+            raise ValueError(f"Not a regular, non-symlink file: {candidate}")
+        path = candidate.resolve()
+        if self._is_ignored(path):
+            return ScanSummary(
+                root=str(path.parent), files=(), skipped_files=1,
+                warnings=(f"{path.name}: excluded by default scan policy",),
+            )
+        return self._scan_paths(path.parent, iter((path,)), None)
+
+    def _scan_paths(
+        self, root_path: Path, paths: Iterator[Path], progress: ProgressCallback | None
+    ) -> ScanSummary:
         results: list[FileResult] = []
         warnings: list[str] = []
         skipped = 0
         visited = 0
 
-        for path in self._iter_files(root_path):
+        for path in paths:
             visited += 1
             try:
+                if path.is_symlink() or not path.is_file():
+                    skipped += 1
+                    continue
                 size = path.stat().st_size
                 if size > self.config.max_file_size_bytes:
                     skipped += 1
                     continue
 
-                raw = path.read_bytes()
-                if not self._looks_like_text(path, raw):
+                with path.open("rb") as stream:
+                    raw = stream.read(self.config.max_file_size_bytes + 1)
+                if len(raw) > self.config.max_file_size_bytes or not self._looks_like_text(path, raw):
                     skipped += 1
                     continue
 
@@ -60,7 +82,7 @@ class ProjectScanner:
                         path=relative_path,
                         token_count=max(0, int(token_count)),
                         character_count=len(text),
-                        size_bytes=size,
+                        size_bytes=len(raw),
                     )
                 )
             except (OSError, UnicodeError, ValueError) as exc:

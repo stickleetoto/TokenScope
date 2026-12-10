@@ -5,7 +5,11 @@ from __future__ import annotations
 import sys
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if args:
+        from .cli import run_cli
+        return run_cli(args)
     try:
         from .ui import run_app
     except ImportError as exc:

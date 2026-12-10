@@ -1,3 +1,3 @@
 """TokenScope: local-first token inspection for project files."""
 
-__version__ = "0.1.4"
+__version__ = "0.1.5"
