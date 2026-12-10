@@ -2,7 +2,7 @@
 
 **Know your tokens.** TokenScope is a local-first desktop utility for inspecting how many tokens your project files contain before you send them to an AI model or coding agent.
 
-> v0.2.0 adds incremental token counting with SQLite to the initial local inspection foundation. TokenScope scans local text files, counts them with an explicitly selected tokenizer, shows a per-file breakdown, and exports a JSON report.
+> v0.3.0 adds multi-tokenizer comparison to the initial local inspection foundation. TokenScope scans local text files, counts them with an explicitly selected tokenizer, shows a per-file breakdown, and exports a JSON report.
 
 ## Features
 
@@ -83,6 +83,24 @@ local; tiktoken may download its vocabulary on first use.
 The CLI itself does not import PySide6, although the default package installation
 still includes the GUI dependency.
 
+## Compare tokenizers (CLI)
+
+```bash
+tokenscope compare .
+tokenscope compare main.py --encoding o200k_base --encoding cl100k_base
+tokenscope compare . --encoding o200k_base --tokenizer-json /path/to/tokenizer.json --json
+tokenscope compare . --no-cache
+```
+
+With no explicit profiles, compare uses the three built-in OpenAI encodings.
+Select at least two distinct profiles using repeatable encoding or local JSON options.
+Every eligible file is read once and the same decoded text is counted by each
+profile. JSON includes per-file counts and per-profile totals and cache statistics;
+text output shows totals. Each tokenizer has its own SQLite identity, shared with
+normal scans. These are tokenizer counts, not exact model API request costs.
+Local Hugging Face profiles require the matching tokenizer JSON and optional
+`tokenizers` dependency. No Claude-specific count is claimed.
+
 ## Incremental token counting (SQLite)
 
 The GUI and CLI automatically reuse cached token counts when the file bytes and
@@ -139,7 +157,7 @@ These are defaults for v0.1; configurable include/exclude rules are planned.
 - [x] Incremental scan cache (SQLite)
 - [ ] Include/exclude rules in the UI
 - [ ] File preview and selected-file analysis
-- [ ] Compare multiple tokenizer profiles in one scan
+- [x] Compare multiple tokenizer profiles in one scan
 - [ ] MCP server: estimate tokens before an agent reads a file
 - [ ] Agent-specific context budget presets
 

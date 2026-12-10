@@ -79,20 +79,10 @@ class ProjectScanner:
         for path in paths:
             visited += 1
             try:
-                if path.is_symlink() or not path.is_file():
+                raw = self._read_candidate(path)
+                if raw is None:
                     skipped += 1
                     continue
-                size = path.stat().st_size
-                if size > self.config.max_file_size_bytes:
-                    skipped += 1
-                    continue
-
-                with path.open("rb") as stream:
-                    raw = stream.read(self.config.max_file_size_bytes + 1)
-                if len(raw) > self.config.max_file_size_bytes or not self._looks_like_text(path, raw):
-                    skipped += 1
-                    continue
-
                 text = self._decode_text(raw)
                 digest = hashlib.sha256(raw).hexdigest() if cache.enabled else ""
                 token_count = cache.get(digest)
@@ -122,6 +112,18 @@ class ProjectScanner:
             skipped_files=skipped,
             warnings=tuple(warnings),
         )
+
+    def _read_candidate(self, path: Path) -> bytes | None:
+        """Read at most the configured limit plus one byte; reject non-text files."""
+        if path.is_symlink() or not path.is_file():
+            return None
+        if path.stat().st_size > self.config.max_file_size_bytes:
+            return None
+        with path.open("rb") as stream:
+            raw = stream.read(self.config.max_file_size_bytes + 1)
+        if len(raw) > self.config.max_file_size_bytes or not self._looks_like_text(path, raw):
+            return None
+        return raw
 
     def _iter_files(self, root: Path) -> Iterator[Path]:
         for current, directories, filenames in os.walk(root, followlinks=False):

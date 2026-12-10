@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .compare import Profile, compare_path
 from .exporter import summary_payload
 from .scanner import ProjectScanner
 from .tokenizers import (
@@ -42,12 +43,22 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--fail-over-budget", action="store_true",
                       help="Exit 3 if the count exceeds --budget")
     scan.add_argument("--no-cache", action="store_true", help="Bypass the local SQLite cache")
+    compare = commands.add_parser("compare", help="Compare tokenizers on the same files")
+    compare.add_argument("path", type=Path, help="A local file or folder")
+    compare.add_argument("--encoding", action="append", choices=tuple(OPENAI_ENCODINGS.values()),
+                         help="Repeat for each OpenAI encoding")
+    compare.add_argument("--tokenizer-json", action="append", type=Path,
+                         help="Repeat for each local Hugging Face tokenizer.json")
+    compare.add_argument("--json", action="store_true", help="Write comparison JSON")
+    compare.add_argument("--no-cache", action="store_true", help="Bypass SQLite")
     return parser
 
 
 def run_cli(argv: list[str]) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "compare":
+        return run_compare(args)
     if args.fail_over_budget and args.budget is None:
         parser.error("--fail-over-budget requires --budget")
     try:
@@ -98,3 +109,32 @@ def run_cli(argv: list[str]) -> int:
     if (single_file and not summary.files) or summary.warnings:
         return 1
     return 3 if args.fail_over_budget and over_budget else 0
+
+
+def run_compare(args: argparse.Namespace) -> int:
+    encodings = args.encoding or ([] if args.tokenizer_json else list(OPENAI_ENCODINGS.values()))
+    paths = args.tokenizer_json or []
+    labels = [*encodings, *(f"hf:{path.expanduser().resolve()}" for path in paths)]
+    if len(labels) < 2 or len(set(labels)) != len(labels):
+        print("TokenScope: specify at least two distinct tokenizers", file=sys.stderr)
+        return 2
+    try:
+        profiles = tuple(Profile(name, create_tiktoken_counter(name)) for name in encodings)
+        profiles += tuple(Profile(f"hf:{path.expanduser().resolve()}", create_huggingface_counter(path))
+                          for path in paths)
+        result = compare_path(args.path, profiles, use_cache=not args.no_cache)
+    except (TokenizerUnavailable, OSError, ValueError, RuntimeError) as exc:
+        print(f"TokenScope: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(result, ensure_ascii=True, indent=2))
+    else:
+        print(f"Compared {result['file_count']:,} files; skipped {result['skipped_files']:,}")
+        print("Tokenizer\tTokens\tCache hits")
+        for profile in result["profiles"]:
+            print(f"{profile['label']}\t{profile['tokens']:,}\t{profile['cache_hits']:,}")
+            if profile["cache_error"]:
+                print(profile["cache_error"], file=sys.stderr)
+        for warning in result["warnings"]:
+            print(f"Warning: {warning}", file=sys.stderr)
+    return 1 if result["warnings"] else 0
