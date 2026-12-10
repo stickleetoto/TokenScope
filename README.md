@@ -2,13 +2,14 @@
 
 **Know your tokens.** TokenScope is a local-first desktop utility for inspecting how many tokens your project files contain before you send them to an AI model or coding agent.
 
-> v0.1 is an initial working foundation. It scans local text files, counts them with an explicitly selected tokenizer, shows a per-file breakdown, and exports a JSON report.
+> v0.1.1 adds quick file filtering to the initial local inspection foundation. TokenScope scans local text files, counts them with an explicitly selected tokenizer, shows a per-file breakdown, and exports a JSON report.
 
 ## Features
 
 - Scan a folder recursively without uploading file contents.
 - Show total tokens, text-file count, character count, and context-budget usage.
 - Sort files by token count to find the largest context contributors.
+- Filter scanned files by case-insensitive filename or relative path.
 - Use OpenAI `o200k_base`, `cl100k_base`, or `p50k_base` encodings through `tiktoken`.
 - Optionally load a local Hugging Face `tokenizer.json` file.
 - Export scan results to JSON.
@@ -79,6 +80,7 @@ These are defaults for v0.1; configurable include/exclude rules are planned.
 - [x] Context-budget indicator
 - [x] JSON export
 - [x] Basic tests
+- [x] Live file-path filtering
 
 ### Next
 
