@@ -29,6 +29,12 @@ def summary_payload(summary: ScanSummary, encoding_label: str) -> dict:
             "bytes": summary.total_bytes,
             "skipped_files": summary.skipped_files,
         },
+        "cache": {
+            "enabled": summary.cache_enabled,
+            "hits": summary.cache_hits,
+            "computed": summary.file_count - summary.cache_hits,
+            "error": summary.cache_error,
+        },
         "files": [
             {
                 "path": item.path,

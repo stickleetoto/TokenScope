@@ -1,4 +1,4 @@
-"""PySide6 desktop interface for TokenScope v0.1.4."""
+"""PySide6 desktop interface for TokenScope v0.2.0."""
 
 from __future__ import annotations
 
@@ -519,7 +519,8 @@ class MainWindow(QMainWindow):
         warning_text = f" · {len(summary.warnings)} read warnings" if summary.warnings else ""
         self.status_label.setText(
             f"Analysis complete. {summary.total_tokens:,} tokens across {summary.file_count:,} files."
-            f"{warning_text}"
+            f" · {summary.cache_hits:,} cached{warning_text}"
+            f"{' · Cache unavailable' if summary.cache_error else ''}"
         )
         self.export_button.setEnabled(True)
         self.csv_button.setEnabled(True)

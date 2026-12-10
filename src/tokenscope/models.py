@@ -24,6 +24,9 @@ class ScanSummary:
     files: tuple[FileResult, ...]
     skipped_files: int = 0
     warnings: tuple[str, ...] = field(default_factory=tuple)
+    cache_hits: int = 0
+    cache_error: str | None = None
+    cache_enabled: bool = False
 
     @property
     def total_tokens(self) -> int:

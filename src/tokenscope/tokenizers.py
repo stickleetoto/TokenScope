@@ -6,11 +6,21 @@ that choice explicit instead of pretending every model shares one vocabulary.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 
 TokenCounter = Callable[[str], int]
+
+
+def _cache_identity(counter: TokenCounter, package: str, identity: str) -> None:
+    try:
+        package_version = version(package)
+    except PackageNotFoundError:
+        return
+    setattr(counter, "cache_key", f"raw-utf8-v1:{package}:{package_version}:{identity}")
 
 
 class TokenizerUnavailable(RuntimeError):
@@ -45,6 +55,7 @@ def create_tiktoken_counter(encoding_name: str) -> TokenCounter:
         # Treat token-looking strings in source files as ordinary source text.
         return len(encoding.encode(text, disallowed_special=()))
 
+    _cache_identity(count, "tiktoken", encoding_name)
     return count
 
 
@@ -71,4 +82,11 @@ def create_huggingface_counter(tokenizer_json: str | Path) -> TokenCounter:
     def count(text: str) -> int:
         return len(tokenizer.encode(text, add_special_tokens=False).ids)
 
+    try:
+        serialized = tokenizer.to_str()
+        if isinstance(serialized, str):
+            digest = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+            _cache_identity(count, "tokenizers", digest)
+    except (AttributeError, RuntimeError, ValueError):
+        pass  # Cannot establish a stable tokenizer identity: do not cache.
     return count

@@ -2,7 +2,7 @@
 
 **Know your tokens.** TokenScope is a local-first desktop utility for inspecting how many tokens your project files contain before you send them to an AI model or coding agent.
 
-> v0.1.5 adds headless CLI inspection to the initial local inspection foundation. TokenScope scans local text files, counts them with an explicitly selected tokenizer, shows a per-file breakdown, and exports a JSON report.
+> v0.2.0 adds incremental token counting with SQLite to the initial local inspection foundation. TokenScope scans local text files, counts them with an explicitly selected tokenizer, shows a per-file breakdown, and exports a JSON report.
 
 ## Features
 
@@ -83,6 +83,25 @@ local; tiktoken may download its vocabulary on first use.
 The CLI itself does not import PySide6, although the default package installation
 still includes the GUI dependency.
 
+## Incremental token counting (SQLite)
+
+The GUI and CLI automatically reuse cached token counts when the file bytes and
+selected tokenizer identity match. Every scan still reads and hashes eligible
+files (SHA-256), so same-size edits and preserved timestamps are detected.
+Deleted files are never included in new scan totals. The database stores hashes,
+tokenizer identities and token counts, not file contents or project paths.
+It retains up to 100,000 distinct entries, evicting oldest inserted entries.
+
+- Windows: `%LOCALAPPDATA%/TokenScope/counts-v1.sqlite3`
+- Linux: `${XDG_CACHE_HOME:-~/.cache}/TokenScope/counts-v1.sqlite3`
+- macOS: `~/Library/Caches/TokenScope/counts-v1.sqlite3`
+
+Use `tokenscope scan . --no-cache` to bypass reads and writes. JSON reports
+include cache hits, computed file counts and any cache error. Cache failure falls
+back to normal counting; unrecognized tokenizer identities are not cached.
+Delete the database with all TokenScope processes closed to clear it. SQLite
+is included with Python; no additional dependencies are required.
+
 ## Development
 
 ```bash
@@ -117,7 +136,7 @@ These are defaults for v0.1; configurable include/exclude rules are planned.
 
 ### Next
 
-- [ ] Incremental scan cache (SQLite)
+- [x] Incremental scan cache (SQLite)
 - [ ] Include/exclude rules in the UI
 - [ ] File preview and selected-file analysis
 - [ ] Compare multiple tokenizer profiles in one scan

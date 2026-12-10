@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
+from .cache import TokenCache, default_cache_path
 from .models import FileResult, ScanConfig, ScanSummary
 from .tokenizers import TokenCounter
 
@@ -19,9 +21,14 @@ class ProjectScanner:
         self,
         token_counter: TokenCounter,
         config: ScanConfig | None = None,
+        *,
+        use_cache: bool = True,
+        cache_path: Path | None = None,
     ) -> None:
         self.token_counter = token_counter
         self.config = config or ScanConfig()
+        self.cache_key = getattr(token_counter, "cache_key", None) if use_cache else None
+        self.cache_path = (cache_path or default_cache_path()) if self.cache_key else None
 
     def scan(
         self,
@@ -52,6 +59,18 @@ class ProjectScanner:
     def _scan_paths(
         self, root_path: Path, paths: Iterator[Path], progress: ProgressCallback | None
     ) -> ScanSummary:
+        with TokenCache(self.cache_path, self.cache_key) as cache:
+            summary = self._inspect_paths(root_path, paths, progress, cache)
+        return ScanSummary(
+            root=summary.root, files=summary.files, skipped_files=summary.skipped_files,
+            warnings=summary.warnings, cache_hits=cache.hits, cache_error=cache.error,
+            cache_enabled=bool(self.cache_path and self.cache_key and not cache.error),
+        )
+
+    def _inspect_paths(
+        self, root_path: Path, paths: Iterator[Path], progress: ProgressCallback | None,
+        cache: TokenCache,
+    ) -> ScanSummary:
         results: list[FileResult] = []
         warnings: list[str] = []
         skipped = 0
@@ -75,7 +94,11 @@ class ProjectScanner:
                     continue
 
                 text = self._decode_text(raw)
-                token_count = self.token_counter(text)
+                digest = hashlib.sha256(raw).hexdigest() if cache.enabled else ""
+                token_count = cache.get(digest)
+                if token_count is None:
+                    token_count = max(0, int(self.token_counter(text)))
+                    cache.put(digest, token_count)
                 relative_path = path.relative_to(root_path).as_posix()
                 results.append(
                     FileResult(
@@ -119,6 +142,12 @@ class ProjectScanner:
     def _is_ignored(self, path: Path) -> bool:
         name = path.name
         lowered = name.casefold()
+        if self.cache_path is not None and path.parent == self.cache_path.parent and (
+            name == self.cache_path.name or name in {
+                self.cache_path.name + suffix for suffix in ("-journal", "-wal", "-shm")
+            }
+        ):
+            return True
         if name in self.config.ignored_names:
             return True
         if path.suffix.casefold() in self.config.ignored_suffixes:

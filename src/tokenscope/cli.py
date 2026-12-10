@@ -41,6 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--budget", type=positive_int, help="Context token budget")
     scan.add_argument("--fail-over-budget", action="store_true",
                       help="Exit 3 if the count exceeds --budget")
+    scan.add_argument("--no-cache", action="store_true", help="Bypass the local SQLite cache")
     return parser
 
 
@@ -56,7 +57,7 @@ def run_cli(argv: list[str]) -> int:
         else:
             counter = create_tiktoken_counter(args.encoding)
             label = args.encoding
-        scanner = ProjectScanner(counter)
+        scanner = ProjectScanner(counter, use_cache=not args.no_cache)
         path = args.path.expanduser()
         single_file = not path.is_dir()
         summary = scanner.scan_file(path) if single_file else scanner.scan(path)
@@ -88,6 +89,10 @@ def run_cli(argv: list[str]) -> int:
             budget = payload["budget"]
             print(f"Budget: {budget['usage_percent']:.1f}% used; "
                   f"{budget['remaining']:,} remaining; {budget['excess']:,} excess")
+        print(f"Cache: {summary.cache_hits:,} reused; "
+              f"{summary.file_count - summary.cache_hits:,} computed")
+        if summary.cache_error:
+            print(summary.cache_error, file=sys.stderr)
         for warning in summary.warnings:
             print(f"Warning: {warning}", file=sys.stderr)
     if (single_file and not summary.files) or summary.warnings:
