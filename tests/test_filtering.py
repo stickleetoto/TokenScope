@@ -16,3 +16,7 @@ def test_matches_parent_directory() -> None:
 
 def test_non_matching_query_is_false() -> None:
     assert not matches_file_path("src/tokenscope/ui.py", "README")
+
+
+def test_windows_style_search_path() -> None:
+    assert matches_file_path("src/tokenscope/ui.py", r"src\tokenscope")

@@ -1,4 +1,4 @@
-"""PySide6 desktop interface for TokenScope v0.1.1."""
+"""PySide6 desktop interface for TokenScope v0.1.2."""
 
 from __future__ import annotations
 
@@ -25,8 +25,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .budget import budget_usage
 from .exporter import export_summary
-from .filtering import matches_file_path
+from .filtering import available_extensions, filter_files
 from .models import ScanSummary
 from .tokenizers import (
     OPENAI_ENCODINGS,
@@ -180,15 +181,20 @@ class MainWindow(QMainWindow):
         self.file_filter.setPlaceholderText("Filter by file name or path…")
         self.file_filter.setClearButtonEnabled(True)
         self.file_filter.textChanged.connect(self._filter_table)
+        self.extension_filter = QComboBox()
+        self.extension_filter.addItem("All extensions", None)
+        self.extension_filter.currentIndexChanged.connect(self._filter_table)
         self.filter_count_label = QLabel("0 files")
         self.filter_count_label.setObjectName("MutedLabel")
         filter_row.addWidget(self.file_filter, 1)
+        filter_row.addWidget(self.extension_filter)
         filter_row.addWidget(self.filter_count_label)
         root.addLayout(filter_row)
 
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["File", "Tokens", "Characters", "Size"])
         self.table.setSortingEnabled(True)
+        self.table.sortItems(1, Qt.SortOrder.DescendingOrder)
         self.table.setAlternatingRowColors(True)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -209,6 +215,7 @@ class MainWindow(QMainWindow):
         root.addLayout(footer)
 
         self.setCentralWidget(central)
+        self.budget_spin.valueChanged.connect(self._refresh_budget)
 
     def _apply_style(self) -> None:
         self.setStyleSheet(
@@ -296,11 +303,12 @@ class MainWindow(QMainWindow):
         self._summary = None
         self.export_button.setEnabled(False)
         self.scan_button.setEnabled(False)
-        self.table.setRowCount(0)
-        self._filter_table(self.file_filter.text())
+        self._filter_table()
+        for card in (self.tokens_card, self.files_card, self.chars_card):
+            card.set_value("—")
+        self._refresh_budget()
         self.result_label.setText("Scanning…")
         self.status_label.setText("Reading local text files and counting tokens…")
-        self.budget_bar.setValue(0)
         self._worker = ScanWorker(folder, counter)
         self._worker.progress.connect(self._on_progress)
         self._worker.completed.connect(self._on_scan_completed)
@@ -308,20 +316,70 @@ class MainWindow(QMainWindow):
         self._worker.finished.connect(self._on_worker_finished)
         self._worker.start()
 
-    def _filter_table(self, query: str) -> None:
-        """Show rows whose relative file path contains the search text."""
+    def _reset_extension_filter(self) -> None:
+        previous = self.extension_filter.currentData()
+        blocked = self.extension_filter.blockSignals(True)
+        try:
+            self.extension_filter.clear()
+            self.extension_filter.addItem("All extensions", None)
+            if self._summary is not None:
+                for extension in available_extensions(self._summary.files):
+                    self.extension_filter.addItem(extension or "No extension", extension)
+            for index in range(self.extension_filter.count()):
+                if self.extension_filter.itemData(index) == previous:
+                    self.extension_filter.setCurrentIndex(index)
+                    break
+        finally:
+            self.extension_filter.blockSignals(blocked)
 
-        visible_count = 0
-        total_count = self.table.rowCount()
-        for row in range(total_count):
-            path_item = self.table.item(row, 0)
-            path = path_item.text() if path_item is not None else ""
-            visible = matches_file_path(path, query)
-            self.table.setRowHidden(row, not visible)
-            if visible:
-                visible_count += 1
+    def _filter_table(self, _value: str | int | None = None) -> None:
+        """Rebuild from the filtered result set, so sorting cannot hide wrong rows."""
+        files = self._summary.files if self._summary is not None else ()
+        visible = filter_files(files, self.file_filter.text(), self.extension_filter.currentData())
+        header = self.table.horizontalHeader()
+        sort_column, sort_order = header.sortIndicatorSection(), header.sortIndicatorOrder()
+        self.table.setSortingEnabled(False)
+        self.table.clearSelection()
+        self.table.setRowCount(len(visible))
+        for row, item in enumerate(visible):
+            values = [
+                item.path,
+                f"{item.token_count:,}",
+                f"{item.character_count:,}",
+                self._format_bytes(item.size_bytes),
+            ]
+            numeric_values = {1: item.token_count, 2: item.character_count, 3: item.size_bytes}
+            for column, value in enumerate(values):
+                cell = SortableTableWidgetItem(value)
+                if column > 0:
+                    cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                    cell.setData(Qt.ItemDataRole.UserRole, numeric_values[column])
+                self.table.setItem(row, column, cell)
+        self.table.setSortingEnabled(True)
+        if sort_column >= 0:
+            self.table.sortItems(sort_column, sort_order)
+        visible_tokens = sum(item.token_count for item in visible)
+        self.filter_count_label.setText(
+            f"{len(visible):,} / {len(files):,} files · {visible_tokens:,} tokens"
+        )
 
-        self.filter_count_label.setText(f"{visible_count:,} / {total_count:,} files")
+    def _refresh_budget(self, _value: int | None = None) -> None:
+        if self._summary is None:
+            self.budget_card.set_value("—")
+            self.budget_bar.setValue(0)
+            self.budget_bar.setFormat("No scan yet")
+            self.budget_label.setText("Context budget usage")
+            return
+        budget = self.budget_spin.value()
+        total = self._summary.total_tokens
+        percent = budget_usage(total, budget)
+        self.budget_card.set_value(f"{percent:.1f}%")
+        self.budget_bar.setValue(min(100, round(percent)))
+        self.budget_bar.setFormat(f"{percent:.1f}% of {budget:,}")
+        if total > budget:
+            self.budget_label.setText(f"Over budget by {total - budget:,} tokens")
+        else:
+            self.budget_label.setText(f"{budget - total:,} tokens remaining")
 
     def _on_progress(self, count: int, relative_path: str) -> None:
         self.status_label.setText(f"Scanning {count:,}: {relative_path}")
@@ -331,35 +389,9 @@ class MainWindow(QMainWindow):
         self.tokens_card.set_value(f"{summary.total_tokens:,}")
         self.files_card.set_value(f"{summary.file_count:,}")
         self.chars_card.set_value(f"{summary.total_characters:,}")
-        budget = self.budget_spin.value()
-        percent = summary.total_tokens / budget * 100 if budget else 0
-        self.budget_card.set_value(f"{percent:.1f}%")
-        self.budget_bar.setValue(min(100, round(percent)))
-        self.budget_bar.setFormat(f"{percent:.1f}% of {budget:,}")
-
-        self.table.setSortingEnabled(False)
-        self.table.setRowCount(len(summary.files))
-        for row, item in enumerate(summary.files):
-            values = [
-                item.path,
-                f"{item.token_count:,}",
-                f"{item.character_count:,}",
-                self._format_bytes(item.size_bytes),
-            ]
-            numeric_values = {
-                1: item.token_count,
-                2: item.character_count,
-                3: item.size_bytes,
-            }
-            for column, value in enumerate(values):
-                cell = SortableTableWidgetItem(value)
-                if column > 0:
-                    cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                    cell.setData(Qt.ItemDataRole.UserRole, numeric_values[column])
-                self.table.setItem(row, column, cell)
-        self.table.setSortingEnabled(True)
-        self.table.sortItems(1, Qt.SortOrder.DescendingOrder)
-        self._filter_table(self.file_filter.text())
+        self._refresh_budget()
+        self._reset_extension_filter()
+        self._filter_table()
 
         self.result_label.setText(
             f"{summary.file_count:,} files · {summary.skipped_files:,} skipped · {self._tokenizer_label}"
