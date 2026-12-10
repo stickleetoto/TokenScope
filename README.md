@@ -1,0 +1,94 @@
+# TokenScope
+
+**Know your tokens.** TokenScope is a local-first desktop utility for inspecting how many tokens your project files contain before you send them to an AI model or coding agent.
+
+> v0.1 is an initial working foundation. It scans local text files, counts them with an explicitly selected tokenizer, shows a per-file breakdown, and exports a JSON report.
+
+## Features
+
+- Scan a folder recursively without uploading file contents.
+- Show total tokens, text-file count, character count, and context-budget usage.
+- Sort files by token count to find the largest context contributors.
+- Use OpenAI `o200k_base`, `cl100k_base`, or `p50k_base` encodings through `tiktoken`.
+- Optionally load a local Hugging Face `tokenizer.json` file.
+- Export scan results to JSON.
+- Skip common generated folders, binary files, large files, and common secret/config files by default.
+
+## Important accuracy note
+
+Token counts are specific to the tokenizer selected in the UI. `o200k_base` and `cl100k_base` are encodings, not universal token counts for every AI model. A local Hugging Face `tokenizer.json` should match the target model to produce a model-relevant count.
+
+TokenScope counts **file text only**. It does not include system prompts, chat-message wrappers, tool calls, hidden context, or provider-specific request formatting. The context-budget percentage is therefore a planning aid, not a prediction of the exact API request usage.
+
+## Requirements
+
+- Python 3.11 or newer
+- Windows, macOS, or Linux
+
+## Install and run
+
+```bash
+git clone https://github.com/stickleetoto/TokenScope.git
+cd TokenScope
+```
+
+On Windows PowerShell, the helper script creates the virtual environment, installs dependencies, and launches the app:
+
+```powershell
+.\run.ps1
+```
+
+On macOS / Linux:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e .
+python -m tokenscope
+```
+
+To enable local Hugging Face tokenizer files:
+
+```bash
+python -m pip install -e ".[huggingface]"
+```
+
+## Development
+
+```bash
+python -m pip install -e ".[dev]"
+pytest
+ruff check .
+```
+
+## Default scan exclusions
+
+TokenScope skips common generated directories such as `.git`, `.venv`, `node_modules`, `__pycache__`, `dist`, and `build`. It also skips dotenv files, common credential files, binary formats, and files larger than 2 MiB by default. This keeps scans faster and reduces the chance of inspecting secrets accidentally.
+
+These are defaults for v0.1; configurable include/exclude rules are planned.
+
+## Roadmap
+
+### v0.1 — Local inspection
+
+- [x] Recursive folder scan
+- [x] Per-file token and character counts
+- [x] OpenAI tokenizer encodings
+- [x] Local Hugging Face tokenizer support
+- [x] Context-budget indicator
+- [x] JSON export
+- [x] Basic tests
+
+### Next
+
+- [ ] Incremental scan cache (SQLite)
+- [ ] Include/exclude rules in the UI
+- [ ] File preview and selected-file analysis
+- [ ] Compare multiple tokenizer profiles in one scan
+- [ ] MCP server: estimate tokens before an agent reads a file
+- [ ] Agent-specific context budget presets
+
+## License
+
+MIT
