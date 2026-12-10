@@ -1,4 +1,4 @@
-"""PySide6 desktop interface for TokenScope v0.1."""
+"""PySide6 desktop interface for TokenScope v0.1.1."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from .exporter import export_summary
+from .filtering import matches_file_path
 from .models import ScanSummary
 from .tokenizers import (
     OPENAI_ENCODINGS,
@@ -174,6 +175,17 @@ class MainWindow(QMainWindow):
         table_heading.addWidget(self.result_label)
         root.addLayout(table_heading)
 
+        filter_row = QHBoxLayout()
+        self.file_filter = QLineEdit()
+        self.file_filter.setPlaceholderText("Filter by file name or path…")
+        self.file_filter.setClearButtonEnabled(True)
+        self.file_filter.textChanged.connect(self._filter_table)
+        self.filter_count_label = QLabel("0 files")
+        self.filter_count_label.setObjectName("MutedLabel")
+        filter_row.addWidget(self.file_filter, 1)
+        filter_row.addWidget(self.filter_count_label)
+        root.addLayout(filter_row)
+
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["File", "Tokens", "Characters", "Size"])
         self.table.setSortingEnabled(True)
@@ -285,6 +297,7 @@ class MainWindow(QMainWindow):
         self.export_button.setEnabled(False)
         self.scan_button.setEnabled(False)
         self.table.setRowCount(0)
+        self._filter_table(self.file_filter.text())
         self.result_label.setText("Scanning…")
         self.status_label.setText("Reading local text files and counting tokens…")
         self.budget_bar.setValue(0)
@@ -294,6 +307,21 @@ class MainWindow(QMainWindow):
         self._worker.failed.connect(self._on_scan_failed)
         self._worker.finished.connect(self._on_worker_finished)
         self._worker.start()
+
+    def _filter_table(self, query: str) -> None:
+        """Show rows whose relative file path contains the search text."""
+
+        visible_count = 0
+        total_count = self.table.rowCount()
+        for row in range(total_count):
+            path_item = self.table.item(row, 0)
+            path = path_item.text() if path_item is not None else ""
+            visible = matches_file_path(path, query)
+            self.table.setRowHidden(row, not visible)
+            if visible:
+                visible_count += 1
+
+        self.filter_count_label.setText(f"{visible_count:,} / {total_count:,} files")
 
     def _on_progress(self, count: int, relative_path: str) -> None:
         self.status_label.setText(f"Scanning {count:,}: {relative_path}")
@@ -331,6 +359,7 @@ class MainWindow(QMainWindow):
                 self.table.setItem(row, column, cell)
         self.table.setSortingEnabled(True)
         self.table.sortItems(1, Qt.SortOrder.DescendingOrder)
+        self._filter_table(self.file_filter.text())
 
         self.result_label.setText(
             f"{summary.file_count:,} files · {summary.skipped_files:,} skipped · {self._tokenizer_label}"
