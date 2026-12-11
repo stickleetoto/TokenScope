@@ -2,7 +2,7 @@
 
 **Know your tokens.** TokenScope is a local-first desktop utility for inspecting how many tokens your project files contain before you send them to an AI model or coding agent.
 
-> v0.4.2 adds a synthetic multi-language Claude token benchmark to the local inspection tools. TokenScope scans local text files, counts them with an explicitly selected tokenizer, shows a per-file breakdown, and exports a JSON report.
+> v0.4.3 adds Claude request and message-boundary experiments to the local inspection tools. TokenScope scans local text files, counts them with an explicitly selected tokenizer, shows a per-file breakdown, and exports a JSON report.
 
 ## Features
 
@@ -140,6 +140,34 @@ aggregates, and never reads local files. The --send-to-anthropic flag is still
 required because the built-in sample text is transmitted to Anthropic. Token
 counting does not generate a response. Each sample is a separate count request,
 so the request count is six per model.
+
+## Claude message-boundary benchmark
+
+Run the same six built-in synthetic samples through several request layouts:
+
+```powershell
+tokenscope claude-boundary-benchmark --send-to-anthropic --json
+```
+
+Compare models (nine count-token requests per model):
+
+```powershell
+tokenscope claude-boundary-benchmark --model claude-opus-5-5 --model claude-opus-4-8 --send-to-anthropic
+```
+
+The experiment compares:
+1. Six separate API requests, each containing one user message.
+2. One request containing six consecutive user messages. Anthropic documents
+   that consecutive same-role messages are combined into one turn.
+3. A diagnostic one-request control with six alternating user/assistant turns.
+4. One request containing a single user message with all samples concatenated.
+
+All four strategies carry the same text payload and explicit sample separators.
+The alternating-role control helps distinguish same-role coalescing from
+turn-boundary effects. The local baseline is reported both as the sum of
+per-segment token counts and as the token count of the concatenated message.
+No local files are read, no system prompt is added, and no model response is
+generated. The explicit `--send-to-anthropic` flag is required.
 
 ## MCP server
 
