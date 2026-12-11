@@ -90,7 +90,7 @@ def test_help_and_version(capsys):
     with pytest.raises(SystemExit) as exc:
         main(['--version'])
     assert exc.value.code == 0
-    assert '0.4.2' in capsys.readouterr().out
+    assert '0.4.3' in capsys.readouterr().out
 
 
 def test_claude_benchmark_cli_requires_consent(monkeypatch, capsys):
@@ -121,3 +121,36 @@ def test_claude_benchmark_cli_json(monkeypatch, capsys):
     assert result == 0
     assert called == [{"models": ["claude-opus-5-5"], "encoding": "o200k_base"}]
     assert '"sample_count": 6' in capsys.readouterr().out
+
+
+def test_claude_boundary_benchmark_cli_requires_consent(monkeypatch, capsys):
+    called = []
+    monkeypatch.setattr(
+        cli, "benchmark_message_boundaries", lambda **kwargs: called.append(kwargs)
+    )
+    result = cli.run_cli(["claude-boundary-benchmark"])
+    assert result == 2
+    assert not called
+    assert "--send-to-anthropic" in capsys.readouterr().err
+
+
+def test_claude_boundary_benchmark_cli_json(monkeypatch, capsys):
+    expected = {
+        "kind": "claude_message_boundary_benchmark",
+        "request_count": 9,
+        "models": [],
+    }
+    called = []
+
+    def fake_benchmark(**kwargs):
+        called.append(kwargs)
+        return expected
+
+    monkeypatch.setattr(cli, "benchmark_message_boundaries", fake_benchmark)
+    result = cli.run_cli([
+        "claude-boundary-benchmark", "--model", "claude-opus-5-5",
+        "--encoding", "o200k_base", "--send-to-anthropic", "--json",
+    ])
+    assert result == 0
+    assert called == [{"models": ["claude-opus-5-5"], "encoding": "o200k_base"}]
+    assert '"request_count": 9' in capsys.readouterr().out
