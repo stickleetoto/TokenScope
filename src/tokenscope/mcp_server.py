@@ -164,7 +164,7 @@ class TokenScopeMCPService:
         if not 1 <= top_files <= 100:
             raise ValueError("top_files must be between 1 and 100")
         target, root = self._resolve(path)
-        selected = encodings or list(DEFAULT_ENCODINGS)
+        selected = list(DEFAULT_ENCODINGS) if encodings is None else encodings
         if not 2 <= len(selected) <= 3:
             raise ValueError("Choose between two and three encodings")
         if len(set(selected)) != len(selected):
