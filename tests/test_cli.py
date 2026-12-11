@@ -90,4 +90,4 @@ def test_help_and_version(capsys):
     with pytest.raises(SystemExit) as exc:
         main(['--version'])
     assert exc.value.code == 0
-    assert '0.3.0' in capsys.readouterr().out
+    assert '0.4.0' in capsys.readouterr().out
