@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tokenscope"
-version = "0.4.0"
+version = "0.4.1"
 description = "Local-first token inspection for project files and folders."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -18,6 +18,7 @@ dependencies = [
 [project.optional-dependencies]
 huggingface = ["tokenizers>=0.20"]
 mcp = ["mcp>=2,<3"]
+claude = ["anthropic>=0.40.0"]
 dev = ["pytest>=8.0", "ruff>=0.6"]
 
 [project.scripts]
