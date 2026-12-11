@@ -43,6 +43,12 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--fail-over-budget", action="store_true",
                       help="Exit 3 if the count exceeds --budget")
     scan.add_argument("--no-cache", action="store_true", help="Bypass the local SQLite cache")
+    mcp = commands.add_parser("mcp", help="Start the TokenScope MCP server over stdio")
+    mcp.add_argument("--root", action="append", type=Path, required=True,
+                     help="Allowed directory; repeat to allow more roots")
+    mcp.add_argument("--encoding", choices=tuple(OPENAI_ENCODINGS.values()),
+                     default="o200k_base")
+    mcp.add_argument("--no-cache", action="store_true", help="Disable SQLite caching")
     compare = commands.add_parser("compare", help="Compare tokenizers on the same files")
     compare.add_argument("path", type=Path, help="A local file or folder")
     compare.add_argument("--encoding", action="append", choices=tuple(OPENAI_ENCODINGS.values()),
@@ -59,6 +65,8 @@ def run_cli(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     if args.command == "compare":
         return run_compare(args)
+    if args.command == "mcp":
+        return run_mcp(args)
     if args.fail_over_budget and args.budget is None:
         parser.error("--fail-over-budget requires --budget")
     try:
@@ -138,3 +146,21 @@ def run_compare(args: argparse.Namespace) -> int:
         for warning in result["warnings"]:
             print(f"Warning: {warning}", file=sys.stderr)
     return 1 if result["warnings"] else 0
+
+
+def run_mcp(args: argparse.Namespace) -> int:
+    try:
+        from .mcp_server import create_mcp_server
+        server = create_mcp_server(args.root, default_encoding=args.encoding,
+                                   use_cache=not args.no_cache)
+    except ImportError as exc:
+        print("TokenScope MCP support is optional. Install it with: "
+              "python -m pip install -e \".[mcp]\"", file=sys.stderr)
+        print(f"Details: {exc}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError) as exc:
+        print(f"TokenScope MCP: {exc}", file=sys.stderr)
+        return 1
+    # stdio is a machine protocol: do not print status messages to stdout.
+    server.run(transport="stdio")
+    return 0

@@ -83,6 +83,59 @@ local; tiktoken may download its vocabulary on first use.
 The CLI itself does not import PySide6, although the default package installation
 still includes the GUI dependency.
 
+## MCP server
+
+Install the optional official MCP Python SDK v2 dependency:
+
+```bash
+python -m pip install -e ".[mcp]"
+```
+
+Start a stdio server and explicitly allow one or more project directories:
+
+```bash
+tokenscope mcp --root /absolute/path/to/project
+tokenscope mcp --root /path/to/project-a --root /path/to/project-b --encoding o200k_base
+```
+
+The server exposes four read-only tools:
+
+- `list_allowed_roots`: show the directories this server may inspect.
+- `estimate_file_tokens`: count one file before an agent decides to read it.
+- `estimate_project_tokens`: return project totals and the largest files.
+- `compare_tokenizers`: compare two or three supported OpenAI encodings.
+
+Relative paths are accepted when exactly one root is configured. With multiple
+roots, use absolute paths. Paths resolving outside the allow-list are rejected.
+Symbolic-link paths are rejected. Existing scan exclusions and the 2 MiB per-file
+limit still apply. MCP tools return counts and file metadata only; they never
+return file contents or provide file-write, shell, or delete operations. Do not
+expose untrusted directories as allowed roots.
+
+### Claude Desktop example
+
+Use the absolute Python executable from the environment where TokenScope and
+the `mcp` extra are installed:
+
+```json
+{
+  "mcpServers": {
+    "tokenscope": {
+      "command": "/absolute/path/to/venv/bin/python",
+      "args": [
+        "-m", "tokenscope", "mcp",
+        "--root", "/absolute/path/to/project"
+      ]
+    }
+  }
+}
+```
+
+On Windows, set `command` to the venv's `Scripts\\python.exe` and use
+Windows absolute paths. Restart the MCP host after changing its configuration.
+The stdio transport is reserved for MCP protocol messages; do not print
+application logs to stdout.
+
 ## Compare tokenizers (CLI)
 
 ```bash
