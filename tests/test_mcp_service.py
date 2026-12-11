@@ -142,3 +142,69 @@ def test_requires_existing_directory(tmp_path):
 def test_requires_at_least_one_root():
     with pytest.raises(ValueError, match="At least one"):
         TokenScopeMCPService([])
+
+
+def test_check_before_read_sums_selected_files_and_budget(workspace):
+    result = service(workspace).check_before_read(
+        ["main.py", "README.md"], budget=4
+    )
+    assert result["ok"] is True
+    assert result["complete"] is True
+    assert result["decision"] == "over_budget"
+    assert result["counted_files"] == 2
+    assert result["total_tokens"] == 5
+    assert result["budget"] == {
+        "limit": 4, "remaining": 0, "excess": 1, "usage_percent": 125.0
+    }
+    assert [item["tokens"] for item in result["files"]] == [3, 2]
+    assert all("content" not in item for item in result["files"])
+
+
+def test_check_before_read_within_budget(workspace):
+    result = service(workspace).check_before_read(["main.py"], budget=10)
+    assert result["decision"] == "within_budget"
+    assert result["budget"]["remaining"] == 7
+
+
+def test_check_before_read_without_budget(workspace):
+    result = service(workspace).check_before_read(["main.py"])
+    assert result["decision"] == "estimated"
+    assert result["budget"] is None
+
+
+def test_check_before_read_deduplicates_files(workspace):
+    result = service(workspace).check_before_read(["main.py", "main.py"])
+    assert result["total_tokens"] == 3
+    assert result["counted_files"] == 1
+    assert result["files"][1]["status"] == "duplicate"
+
+
+def test_check_before_read_reports_unsafe_or_invalid_paths(workspace, tmp_path):
+    outside = tmp_path / "private.txt"
+    outside.write_text("secret content")
+    result = service(workspace).check_before_read(
+        ["main.py", "../private.txt", ".env", "missing.txt"]
+    )
+    assert result["complete"] is False
+    assert result["counted_files"] == 1
+    assert result["skipped_files"] == 3
+    assert result["total_tokens"] == 3
+    assert all("secret content" not in str(item) for item in result["files"])
+
+
+@pytest.mark.parametrize("paths", [[], ["x"] * 101, "main.py", None])
+def test_check_before_read_validates_path_list(workspace, paths):
+    with pytest.raises(ValueError, match="1 and 100"):
+        service(workspace).check_before_read(paths)
+
+
+@pytest.mark.parametrize("budget", [0, -1, True, "100"])
+def test_check_before_read_validates_budget(workspace, budget):
+    with pytest.raises(ValueError, match="positive integer"):
+        service(workspace).check_before_read(["main.py"], budget=budget)
+
+
+def test_check_before_read_rejects_directories(workspace):
+    result = service(workspace).check_before_read(["."])
+    assert result["counted_files"] == 0
+    assert result["skipped_files"] == 1
