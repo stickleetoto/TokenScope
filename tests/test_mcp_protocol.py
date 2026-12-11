@@ -8,7 +8,7 @@ from mcp import Client
 from tokenscope.mcp_server import create_mcp_server
 
 
-def test_server_exposes_tools_and_answers_in_memory(tmp_path):
+def test_server_exposes_pre_read_tools_and_answers_in_memory(tmp_path):
     (tmp_path / "sample.txt").write_text("one two three")
 
     def counter_factory(name):
@@ -25,22 +25,14 @@ def test_server_exposes_tools_and_answers_in_memory(tmp_path):
         async with Client(server) as client:
             listed = await client.list_tools()
             names = {tool.name for tool in listed.tools}
-            assert names == {
-                "list_allowed_roots",
-                "estimate_file_tokens",
-                "estimate_project_tokens",
-                "compare_tokenizers",
-                "check_before_read",
-            }
+            assert names == {"list_allowed_roots", "check_before_read"}
             result = await client.call_tool(
-                "estimate_file_tokens", {"path": "sample.txt"}
-            )
-            assert result.structured_content["tokens"] == 3
-            checked = await client.call_tool(
                 "check_before_read",
                 {"paths": ["sample.txt"], "budget": 10},
             )
-            assert checked.structured_content["total_tokens"] == 3
-            assert checked.structured_content["decision"] == "within_budget"
+            payload = result.structured_content
+            assert payload["total_tokens"] == 3
+            assert payload["decision"] == "within_budget"
+            assert "one two three" not in str(payload)
 
     asyncio.run(exercise())
