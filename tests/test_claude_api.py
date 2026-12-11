@@ -128,3 +128,24 @@ def test_claude_count_cli_api_error(tmp_path, monkeypatch, capsys):
     result = cli.run_cli(["claude-count", str(file), "--send-to-anthropic"])
     assert result == 1
     assert "authentication failed" in capsys.readouterr().err
+
+
+def test_claude_count_reports_system_prompt_local_baseline(tmp_path, monkeypatch):
+    file = tmp_path / "sample.txt"
+    file.write_text("body")
+    calls = []
+
+    def counter(text):
+        calls.append(text)
+        return len(text.split())
+
+    monkeypatch.setattr("tokenscope.claude_api.create_tiktoken_counter", lambda _: counter)
+    client = FakeClient(10)
+    result = count_file_with_claude(
+        file, system="be concise", client=client
+    )
+    assert result["local_raw_text_tokens"] == 1
+    assert result["local_system_prompt_tokens"] == 2
+    assert result["local_text_plus_system_tokens"] == 3
+    assert result["difference_vs_text_plus_system_tokens"] == 7
+    assert result["difference_vs_text_plus_system_percent"] == pytest.approx(233.333333)
