@@ -2,7 +2,7 @@
 
 **Know your tokens.** TokenScope is a local-first desktop utility for inspecting how many tokens your project files contain before you send them to an AI model or coding agent.
 
-> v0.3.0 adds multi-tokenizer comparison to the initial local inspection foundation. TokenScope scans local text files, counts them with an explicitly selected tokenizer, shows a per-file breakdown, and exports a JSON report.
+> v0.4.1 adds an optional Claude API token-count comparison to the local inspection tools. TokenScope scans local text files, counts them with an explicitly selected tokenizer, shows a per-file breakdown, and exports a JSON report.
 
 ## Features
 
@@ -82,6 +82,44 @@ before interpreting totals as a complete project count. File contents stay
 local; tiktoken may download its vocabulary on first use.
 The CLI itself does not import PySide6, although the default package installation
 still includes the GUI dependency.
+
+## Claude API token-count test
+
+Install the optional Anthropic Python SDK:
+
+```powershell
+python -m pip install -e ".[claude]"
+```
+
+Set your API key in the current PowerShell session (do not commit it or paste it
+into chat):
+
+```powershell
+$env:ANTHROPIC_API_KEY = "your-Anthropic-API-key"
+```
+
+Count one reviewed, non-sensitive text file:
+
+```powershell
+tokenscope claude-count .\src\tokenscope\scanner.py --model claude-opus-5-5 --send-to-anthropic
+```
+
+Add `--system "You are a code reviewer."` to include a system prompt in the
+Claude-side count, or `--json` for machine-readable output. The command requires
+`--send-to-anthropic` as an explicit confirmation because the selected file's
+text is transmitted to Anthropic. It uses `ANTHROPIC_API_KEY` from the environment
+and never accepts the key as a command-line argument.
+
+This calls Anthropic's `POST /v1/messages/count_tokens` endpoint. It counts the
+input but does not generate a Claude response. Anthropic documents token counting
+as free of charge, subject to rate limits. The Claude result includes message
+structure and any supplied system prompt; the local `tiktoken` baseline counts
+raw file text only, so their difference is a practical comparison, not a pure
+vocabulary-only comparison. Only one file is supported in this first API test.
+
+**Privacy:** do not run this command on secrets, credentials, private keys,
+personal data, or code you are not allowed to send to Anthropic. TokenScope's
+normal exclusions and 2 MiB file limit still apply.
 
 ## MCP server
 
@@ -211,7 +249,8 @@ These are defaults for v0.1; configurable include/exclude rules are planned.
 - [ ] Include/exclude rules in the UI
 - [ ] File preview and selected-file analysis
 - [x] Compare multiple tokenizer profiles in one scan
-- [ ] MCP server: estimate tokens before an agent reads a file
+- [x] MCP server: estimate tokens before an agent reads a file
+- [x] Claude API token-count smoke test
 - [ ] Agent-specific context budget presets
 
 ## License
