@@ -8,6 +8,7 @@ from pathlib import Path
 
 from . import __version__
 from .claude_api import count_file_with_claude
+from .claude_benchmark import benchmark_claude
 from .compare import Profile, compare_path
 from .exporter import summary_payload
 from .scanner import ProjectScanner
@@ -55,6 +56,16 @@ def build_parser() -> argparse.ArgumentParser:
     claude.add_argument("--json", action="store_true", help="Write results as JSON")
     claude.add_argument("--send-to-anthropic", action="store_true",
                         help="Confirm that this file's text may be sent to Anthropic")
+    benchmark = commands.add_parser(
+        "claude-benchmark", help="Compare Claude token counts on built-in synthetic samples"
+    )
+    benchmark.add_argument("--model", action="append",
+                            help="Claude model ID; repeat to compare up to three models")
+    benchmark.add_argument("--encoding", choices=tuple(OPENAI_ENCODINGS.values()),
+                            default="o200k_base", help="Local baseline encoding")
+    benchmark.add_argument("--json", action="store_true", help="Write benchmark JSON")
+    benchmark.add_argument("--send-to-anthropic", action="store_true",
+                            help="Confirm built-in synthetic samples may be sent to Anthropic")
     mcp = commands.add_parser("mcp", help="Start the TokenScope MCP server over stdio")
     mcp.add_argument("--root", action="append", type=Path, required=True,
                      help="Allowed directory; repeat to allow more roots")
@@ -81,6 +92,8 @@ def run_cli(argv: list[str]) -> int:
         return run_mcp(args)
     if args.command == "claude-count":
         return run_claude_count(args)
+    if args.command == "claude-benchmark":
+        return run_claude_benchmark(args)
     if args.fail_over_budget and args.budget is None:
         parser.error("--fail-over-budget requires --budget")
     try:
@@ -208,4 +221,52 @@ def run_claude_count(args: argparse.Namespace) -> int:
               if result["difference_percent"] is not None else "Difference: n/a")
         print("Note: Claude's count includes message framing and the optional system prompt; "
               "the local estimate counts raw file text only.")
+    return 0
+
+
+def run_claude_benchmark(args: argparse.Namespace) -> int:
+    if not args.send_to_anthropic:
+        print(
+            "TokenScope: the built-in synthetic benchmark samples will be sent to Anthropic. "
+            "Add --send-to-anthropic to continue.",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        result = benchmark_claude(models=args.model, encoding=args.encoding)
+    except Exception as exc:
+        print(f"TokenScope Claude benchmark failed: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(result, ensure_ascii=True, indent=2))
+        return 0
+
+    print(
+        f"Claude synthetic benchmark: {result['sample_count']} samples, "
+        f"{result['request_count']} API requests"
+    )
+    print("Model\tSample\tLocal\tClaude\tDifference")
+    for model_result in result["models"]:
+        for sample in model_result["samples"]:
+            percent = (
+                f"{sample['difference_percent']:+.1f}%"
+                if sample["difference_percent"] is not None else "n/a"
+            )
+            print(
+                f"{model_result['model']}\t{sample['category']}\t"
+                f"{sample['local_tokens']:,}\t{sample['claude_input_tokens']:,}\t"
+                f"{sample['difference_tokens']:+,} ({percent})"
+            )
+        percent = (
+            f"{model_result['difference_percent']:+.1f}%"
+            if model_result["difference_percent"] is not None else "n/a"
+        )
+        print(
+            f"TOTAL {model_result['model']}\t—\t{model_result['local_total_tokens']:,}\t"
+            f"{model_result['claude_total_input_tokens']:,}\t"
+            f"{model_result['difference_tokens']:+,} ({percent})"
+        )
+    print("Only built-in synthetic samples were sent. No local files were read.")
+    print("Claude counts include message structure; compare as workload measurements, "
+          "not pure tokenizer-only counts.")
     return 0
