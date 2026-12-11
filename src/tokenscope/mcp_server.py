@@ -157,6 +157,105 @@ class TokenScopeMCPService:
             "scope_note": SCOPE_NOTE,
         }
 
+    def check_before_read(
+        self,
+        paths: list[str],
+        encoding: str | None = None,
+        budget: int | None = None,
+    ) -> dict[str, Any]:
+        """Count a selected set of files before an agent reads them.
+
+        This is an advisory estimate only. It never returns file contents and
+        never blocks or intercepts the agent's subsequent read operation.
+        """
+        if not isinstance(paths, list) or not 1 <= len(paths) <= 100:
+            raise ValueError("Provide between 1 and 100 file paths")
+        if budget is not None and (
+            isinstance(budget, bool) or not isinstance(budget, int) or budget <= 0
+        ):
+            raise ValueError("Budget must be a positive integer")
+        selected = encoding or self.default_encoding
+        counter = self._counter(selected)
+        files: list[dict[str, Any]] = []
+        seen: set[Path] = set()
+        total_tokens = 0
+        counted = 0
+        skipped = 0
+
+        for raw_path in paths:
+            try:
+                target, root = self._resolve(raw_path)
+                if not target.is_file():
+                    raise ValueError("check_before_read accepts files only")
+                if target in seen:
+                    files.append({
+                        "path": self._display_path(target, root),
+                        "status": "duplicate",
+                        "counted": False,
+                        "reason": "Duplicate path; already included in the total",
+                    })
+                    continue
+                seen.add(target)
+                summary = ProjectScanner(
+                    counter, use_cache=self.use_cache
+                ).scan_file(target)
+                if not summary.files:
+                    reason = (
+                        summary.warnings[0]
+                        if summary.warnings else "File skipped by default scan policy"
+                    )
+                    raise ValueError(reason)
+                item = summary.files[0]
+                total_tokens += item.token_count
+                counted += 1
+                files.append({
+                    "path": self._display_path(target, root),
+                    "status": "counted",
+                    "counted": True,
+                    "tokens": item.token_count,
+                    "characters": item.character_count,
+                    "bytes": item.size_bytes,
+                    "cache_hit": summary.cache_hits > 0,
+                })
+            except (OSError, ValueError, RuntimeError) as exc:
+                skipped += 1
+                files.append({
+                    "path": str(raw_path),
+                    "status": "skipped",
+                    "counted": False,
+                    "reason": str(exc),
+                })
+
+        budget_result = None
+        decision = "estimated"
+        if budget is not None:
+            remaining = budget - total_tokens
+            decision = "within_budget" if remaining >= 0 else "over_budget"
+            budget_result = {
+                "limit": budget,
+                "remaining": max(0, remaining),
+                "excess": max(0, -remaining),
+                "usage_percent": total_tokens / budget * 100,
+            }
+
+        return {
+            "ok": True,
+            "complete": skipped == 0,
+            "decision": decision,
+            "tokenizer": selected,
+            "requested_files": len(paths),
+            "counted_files": counted,
+            "skipped_files": skipped,
+            "total_tokens": total_tokens,
+            "budget": budget_result,
+            "files": files,
+            "scope_note": SCOPE_NOTE,
+            "read_policy": (
+                "Estimate only. This tool does not return file contents, block reads, "
+                "or intercept the agent's file-reading tools."
+            ),
+        }
+
     def compare_tokenizers(
         self, path: str, encodings: list[str] | None = None, top_files: int = 25
     ) -> dict[str, Any]:
@@ -207,11 +306,12 @@ def create_mcp_server(
     server = MCPServer(
         "TokenScope",
         instructions=(
-            "TokenScope estimates token counts for files and folders. "
-            "Call estimate_file_tokens before reading a file and "
-            "estimate_project_tokens before selecting project context. "
-            "The server is read-only, returns metadata only, and is restricted "
-            "to the explicitly configured allowed roots."
+            "TokenScope is a pre-read token estimator. Before reading one or more "
+            "files, call check_before_read with the intended file paths and optional "
+            "context budget. Use the returned token estimates to decide what to read. "
+            "This is advisory only: it does not intercept or block file reads. "
+            "The server returns metadata only and is restricted to explicitly "
+            "configured allowed roots."
         ),
         version=__version__,
     )
@@ -232,6 +332,15 @@ def create_mcp_server(
     ) -> dict[str, Any]:
         """Count tokens across an allowed folder and list its largest files."""
         return service.estimate_project_tokens(path, encoding, top_files)
+
+    @server.tool()
+    def check_before_read(
+        paths: list[str],
+        encoding: str | None = None,
+        budget: int | None = None,
+    ) -> dict[str, Any]:
+        """Estimate token counts for selected files before reading them. Returns no file contents."""
+        return service.check_before_read(paths, encoding, budget)
 
     @server.tool()
     def compare_tokenizers(
