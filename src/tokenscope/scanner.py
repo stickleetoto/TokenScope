@@ -56,6 +56,21 @@ class ProjectScanner:
             )
         return self._scan_paths(path.parent, iter((path,)), None)
 
+    def read_text_file(self, filename: str | Path) -> str:
+        """Read one eligible text file using the scanner's normal safety policy."""
+        candidate = Path(filename).expanduser()
+        if candidate.is_symlink() or not candidate.is_file():
+            raise ValueError(f"Not a regular, non-symlink file: {candidate}")
+        path = candidate.resolve()
+        if self._is_ignored(path):
+            raise ValueError(f"File is excluded by default scan policy: {path.name}")
+        raw = self._read_candidate(path)
+        if raw is None:
+            raise ValueError(
+                f"File is binary or exceeds the {self.config.max_file_size_bytes}-byte limit"
+            )
+        return self._decode_text(raw)
+
     def _scan_paths(
         self, root_path: Path, paths: Iterator[Path], progress: ProgressCallback | None
     ) -> ScanSummary:
