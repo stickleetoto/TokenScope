@@ -102,7 +102,7 @@ if __name__ == "__main__":
             "Symbols: → ⇒ ≤ ≥ ≠ ∑ λ π. "
             "Emoji: 🧪 🚀 🤖 📦. "
             "Paths: src/tokenscope/claude_api.py and C:\\Projects\\Demo. "
-            "Data: {"ready": true, "count": 42}. "
+            Data: {\\"ready\\": true, \\"count\\": 42}. "
             "The same input can tokenize differently across model families."
         ),
     },
