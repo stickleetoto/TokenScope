@@ -2,7 +2,7 @@
 
 **Know your tokens.** TokenScope is a local-first desktop utility for inspecting how many tokens your project files contain before you send them to an AI model or coding agent.
 
-> v0.4.1 adds an optional Claude API token-count comparison to the local inspection tools. TokenScope scans local text files, counts them with an explicitly selected tokenizer, shows a per-file breakdown, and exports a JSON report.
+> v0.4.2 adds a synthetic multi-language Claude token benchmark to the local inspection tools. TokenScope scans local text files, counts them with an explicitly selected tokenizer, shows a per-file breakdown, and exports a JSON report.
 
 ## Features
 
@@ -115,11 +115,31 @@ input but does not generate a Claude response. Anthropic documents token countin
 as free of charge, subject to rate limits. The Claude result includes message
 structure and any supplied system prompt; the local `tiktoken` baseline counts
 raw file text only, so their difference is a practical comparison, not a pure
-vocabulary-only comparison. Only one file is supported in this first API test.
+vocabulary-only comparison. The benchmark command uses six built-in synthetic samples (Korean prose, English prose, Python, JSON, Markdown, and mixed Unicode) and sends no local project files.
 
 **Privacy:** do not run this command on secrets, credentials, private keys,
 personal data, or code you are not allowed to send to Anthropic. TokenScope's
 normal exclusions and 2 MiB file limit still apply.
+
+
+Run a repeatable benchmark using TokenScope's built-in synthetic samples:
+
+```powershell
+tokenscope claude-benchmark --send-to-anthropic --json
+```
+
+Compare two model IDs in one run (six API count requests per model):
+
+```powershell
+tokenscope claude-benchmark --model claude-opus-5-5 --model claude-sonnet-4-6 --send-to-anthropic
+```
+
+The benchmark covers Korean prose, English prose, Python source, JSON, Markdown,
+and mixed Unicode. It reuses one API client, reports per-sample and per-model
+aggregates, and never reads local files. The --send-to-anthropic flag is still
+required because the built-in sample text is transmitted to Anthropic. Token
+counting does not generate a response. Each sample is a separate count request,
+so the request count is six per model.
 
 ## MCP server
 
