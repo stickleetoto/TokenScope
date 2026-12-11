@@ -1,4 +1,4 @@
-"""MCP tools for safe, read-only TokenScope inspection."""
+"""Minimal read-only MCP server for pre-read token estimates."""
 
 from __future__ import annotations
 
@@ -6,20 +6,19 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import __version__
-from .compare import Profile, compare_path
 from .scanner import ProjectScanner
 from .tokenizers import OPENAI_ENCODINGS, TokenCounter, create_tiktoken_counter
 
-DEFAULT_ENCODINGS = tuple(OPENAI_ENCODINGS.values())
+SUPPORTED_ENCODINGS = tuple(OPENAI_ENCODINGS.values())
 SCOPE_NOTE = (
-    "Counts cover eligible file text only. Prompt wrappers, system messages, "
-    "tool calls and provider-specific request formatting are excluded. "
+    "Counts cover eligible file text only. They exclude system prompts, conversation "
+    "history, tool definitions, message framing, and provider-specific request overhead. "
     "No file contents are returned."
 )
 
 
 class TokenScopeMCPService:
-    """Read-only inspection service constrained to explicitly allowed roots."""
+    """Estimate token counts for selected files inside explicitly allowed roots."""
 
     def __init__(
         self,
@@ -31,8 +30,9 @@ class TokenScopeMCPService:
     ) -> None:
         if not roots:
             raise ValueError("At least one allowed root is required")
-        if default_encoding not in DEFAULT_ENCODINGS:
+        if default_encoding not in SUPPORTED_ENCODINGS:
             raise ValueError(f"Unsupported encoding: {default_encoding}")
+
         resolved: list[Path] = []
         for value in roots:
             root = Path(value).expanduser().resolve(strict=True)
@@ -40,122 +40,52 @@ class TokenScopeMCPService:
                 raise ValueError(f"Allowed root is not a directory: {root}")
             if root not in resolved:
                 resolved.append(root)
+
         self.roots = tuple(resolved)
         self.default_encoding = default_encoding
         self.use_cache = use_cache
         self.counter_factory = counter_factory or create_tiktoken_counter
 
     def list_allowed_roots(self) -> dict[str, Any]:
-        """Return the directories this server is permitted to inspect."""
+        """List the directories this server may inspect."""
         return {
             "ok": True,
-            "roots": [{"id": index, "path": str(root)} for index, root in enumerate(self.roots)],
+            "roots": [str(root) for root in self.roots],
             "relative_paths_allowed": len(self.roots) == 1,
-            "note": "Only paths inside these directories can be inspected.",
         }
 
     def _resolve(self, raw_path: str) -> tuple[Path, Path]:
-        if not raw_path or not raw_path.strip():
-            raise ValueError("A non-empty path is required")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            raise ValueError("Each path must be a non-empty string")
+
         candidate = Path(raw_path).expanduser()
         if candidate.is_absolute():
             requested = candidate
         elif len(self.roots) == 1:
             requested = self.roots[0] / candidate
         else:
-            raise ValueError("Use an absolute path when multiple roots are configured")
+            raise ValueError("Use absolute paths when multiple roots are configured")
+
         if requested.is_symlink():
             raise ValueError("Symbolic-link paths are not allowed")
+
         try:
             resolved = requested.resolve(strict=True)
         except (OSError, RuntimeError) as exc:
             raise ValueError(f"Path does not exist or cannot be resolved: {raw_path}") from exc
+
         for root in self.roots:
             try:
                 resolved.relative_to(root)
             except ValueError:
                 continue
-            if resolved.is_file() or resolved.is_dir():
+            if resolved.is_file():
                 return resolved, root
+            if resolved.is_dir():
+                raise ValueError("check_before_read accepts files only")
             break
-        raise ValueError("Path is outside the allowed roots or is not a regular file/folder")
 
-    @staticmethod
-    def _display_path(path: Path, root: Path) -> str:
-        relative = path.relative_to(root).as_posix()
-        return relative or "."
-
-    def _counter(self, encoding: str) -> TokenCounter:
-        if encoding not in DEFAULT_ENCODINGS:
-            raise ValueError(f"Unsupported encoding: {encoding}")
-        return self.counter_factory(encoding)
-
-    def estimate_file_tokens(
-        self, path: str, encoding: str | None = None
-    ) -> dict[str, Any]:
-        """Estimate tokens for one allowed text file without returning its contents."""
-        target, root = self._resolve(path)
-        if not target.is_file():
-            raise ValueError("estimate_file_tokens requires a file path")
-        selected = encoding or self.default_encoding
-        summary = ProjectScanner(
-            self._counter(selected), use_cache=self.use_cache
-        ).scan_file(target)
-        if not summary.files:
-            reason = summary.warnings[0] if summary.warnings else "File was skipped by scan policy"
-            raise ValueError(reason)
-        item = summary.files[0]
-        return {
-            "ok": True,
-            "path": self._display_path(target, root),
-            "tokenizer": selected,
-            "tokens": item.token_count,
-            "characters": item.character_count,
-            "bytes": item.size_bytes,
-            "cache_hit": summary.cache_hits > 0,
-            "cache_enabled": summary.cache_enabled,
-            "cache_error": summary.cache_error,
-            "scope_note": SCOPE_NOTE,
-        }
-
-    def estimate_project_tokens(
-        self, path: str = ".", encoding: str | None = None, top_files: int = 25
-    ) -> dict[str, Any]:
-        """Estimate project totals and return the largest files, not their contents."""
-        if not 1 <= top_files <= 100:
-            raise ValueError("top_files must be between 1 and 100")
-        target, root = self._resolve(path)
-        if not target.is_dir():
-            raise ValueError("estimate_project_tokens requires a folder path")
-        selected = encoding or self.default_encoding
-        summary = ProjectScanner(
-            self._counter(selected), use_cache=self.use_cache
-        ).scan(target)
-        return {
-            "ok": True,
-            "path": self._display_path(target, root),
-            "tokenizer": selected,
-            "total_tokens": summary.total_tokens,
-            "file_count": summary.file_count,
-            "skipped_files": summary.skipped_files,
-            "cache": {
-                "enabled": summary.cache_enabled,
-                "hits": summary.cache_hits,
-                "computed": summary.file_count - summary.cache_hits,
-                "error": summary.cache_error,
-            },
-            "top_files": [
-                {
-                    "path": item.path,
-                    "tokens": item.token_count,
-                    "characters": item.character_count,
-                    "bytes": item.size_bytes,
-                }
-                for item in summary.files[:top_files]
-            ],
-            "warnings": list(summary.warnings),
-            "scope_note": SCOPE_NOTE,
-        }
+        raise ValueError("Path is outside the allowed roots or is not a regular file")
 
     def check_before_read(
         self,
@@ -163,10 +93,10 @@ class TokenScopeMCPService:
         encoding: str | None = None,
         budget: int | None = None,
     ) -> dict[str, Any]:
-        """Count a selected set of files before an agent reads them.
+        """Estimate selected file tokens before an agent reads them.
 
-        This is an advisory estimate only. It never returns file contents and
-        never blocks or intercepts the agent's subsequent read operation.
+        This is advisory only: it returns no contents and does not intercept or
+        block the agent's subsequent file-reading operation.
         """
         if not isinstance(paths, list) or not 1 <= len(paths) <= 100:
             raise ValueError("Provide between 1 and 100 file paths")
@@ -174,8 +104,12 @@ class TokenScopeMCPService:
             isinstance(budget, bool) or not isinstance(budget, int) or budget <= 0
         ):
             raise ValueError("Budget must be a positive integer")
+
         selected = encoding or self.default_encoding
-        counter = self._counter(selected)
+        if selected not in SUPPORTED_ENCODINGS:
+            raise ValueError(f"Unsupported encoding: {selected}")
+        counter = self.counter_factory(selected)
+
         files: list[dict[str, Any]] = []
         seen: set[Path] = set()
         total_tokens = 0
@@ -185,16 +119,15 @@ class TokenScopeMCPService:
         for raw_path in paths:
             try:
                 target, root = self._resolve(raw_path)
-                if not target.is_file():
-                    raise ValueError("check_before_read accepts files only")
                 if target in seen:
                     files.append({
                         "path": self._display_path(target, root),
                         "status": "duplicate",
                         "counted": False,
-                        "reason": "Duplicate path; already included in the total",
+                        "reason": "Already included in the total",
                     })
                     continue
+
                 seen.add(target)
                 summary = ProjectScanner(
                     counter, use_cache=self.use_cache
@@ -205,6 +138,7 @@ class TokenScopeMCPService:
                         if summary.warnings else "File skipped by default scan policy"
                     )
                     raise ValueError(reason)
+
                 item = summary.files[0]
                 total_tokens += item.token_count
                 counted += 1
@@ -220,7 +154,7 @@ class TokenScopeMCPService:
             except (OSError, ValueError, RuntimeError) as exc:
                 skipped += 1
                 files.append({
-                    "path": str(raw_path),
+                    "path": raw_path if isinstance(raw_path, str) else repr(raw_path),
                     "status": "skipped",
                     "counted": False,
                     "reason": str(exc),
@@ -252,34 +186,13 @@ class TokenScopeMCPService:
             "scope_note": SCOPE_NOTE,
             "read_policy": (
                 "Estimate only. This tool does not return file contents, block reads, "
-                "or intercept the agent's file-reading tools."
+                "or intercept file-reading tools."
             ),
         }
 
-    def compare_tokenizers(
-        self, path: str, encodings: list[str] | None = None, top_files: int = 25
-    ) -> dict[str, Any]:
-        """Compare two or three supported OpenAI encodings on the same allowed path."""
-        if not 1 <= top_files <= 100:
-            raise ValueError("top_files must be between 1 and 100")
-        target, root = self._resolve(path)
-        selected = list(DEFAULT_ENCODINGS) if encodings is None else encodings
-        if not 2 <= len(selected) <= 3:
-            raise ValueError("Choose between two and three encodings")
-        if len(set(selected)) != len(selected):
-            raise ValueError("Encoding names must be unique")
-        profiles = tuple(Profile(name, self._counter(name)) for name in selected)
-        result = compare_path(target, profiles, use_cache=self.use_cache)
-        result["path"] = self._display_path(target, root)
-        result.pop("root", None)
-        result["returned_files"] = min(len(result["files"]), top_files)
-        result["truncated"] = len(result["files"]) > top_files
-        result["files"] = sorted(
-            result["files"],
-            key=lambda item: (-max(item["tokens"].values()), item["path"].casefold()),
-        )[:top_files]
-        result["scope_note"] = SCOPE_NOTE
-        return result
+    @staticmethod
+    def _display_path(path: Path, root: Path) -> str:
+        return path.relative_to(root).as_posix()
 
 
 def create_mcp_server(
@@ -289,7 +202,7 @@ def create_mcp_server(
     use_cache: bool = True,
     counter_factory: Callable[[str], TokenCounter] | None = None,
 ):
-    """Build the official MCP Python SDK v2 server."""
+    """Create the stdio MCP server with only pre-read estimation tools."""
     try:
         from mcp.server import MCPServer
     except ImportError as exc:
@@ -306,32 +219,20 @@ def create_mcp_server(
     server = MCPServer(
         "TokenScope",
         instructions=(
-            "TokenScope is a pre-read token estimator. Before reading one or more "
-            "files, call check_before_read with the intended file paths and optional "
-            "context budget. Use the returned token estimates to decide what to read. "
-            "This is advisory only: it does not intercept or block file reads. "
-            "The server returns metadata only and is restricted to explicitly "
-            "configured allowed roots."
+            "Before reading one or more project files, call check_before_read with "
+            "the intended paths and optional token budget. Use its token estimates "
+            "to decide which files to read. Then use the host's normal file-reading "
+            "tools. This is advisory only and does not block or intercept reads. "
+            "The server is read-only, returns counts and metadata only, and is "
+            "restricted to the explicitly configured allowed roots."
         ),
         version=__version__,
     )
 
     @server.tool()
     def list_allowed_roots() -> dict[str, Any]:
-        """List the filesystem roots that TokenScope is allowed to inspect."""
+        """List the directories TokenScope is allowed to inspect."""
         return service.list_allowed_roots()
-
-    @server.tool()
-    def estimate_file_tokens(path: str, encoding: str | None = None) -> dict[str, Any]:
-        """Count tokens in one allowed text file. Returns counts and metadata, never file contents."""
-        return service.estimate_file_tokens(path, encoding)
-
-    @server.tool()
-    def estimate_project_tokens(
-        path: str = ".", encoding: str | None = None, top_files: int = 25
-    ) -> dict[str, Any]:
-        """Count tokens across an allowed folder and list its largest files."""
-        return service.estimate_project_tokens(path, encoding, top_files)
 
     @server.tool()
     def check_before_read(
@@ -339,14 +240,7 @@ def create_mcp_server(
         encoding: str | None = None,
         budget: int | None = None,
     ) -> dict[str, Any]:
-        """Estimate token counts for selected files before reading them. Returns no file contents."""
+        """Check token counts for selected files before reading them. Returns no file contents."""
         return service.check_before_read(paths, encoding, budget)
-
-    @server.tool()
-    def compare_tokenizers(
-        path: str, encodings: list[str] | None = None, top_files: int = 25
-    ) -> dict[str, Any]:
-        """Compare two or three supported encodings over an allowed file or folder."""
-        return service.compare_tokenizers(path, encodings, top_files)
 
     return server
