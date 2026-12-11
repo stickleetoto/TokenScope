@@ -30,10 +30,17 @@ def test_server_exposes_tools_and_answers_in_memory(tmp_path):
                 "estimate_file_tokens",
                 "estimate_project_tokens",
                 "compare_tokenizers",
+                "check_before_read",
             }
             result = await client.call_tool(
                 "estimate_file_tokens", {"path": "sample.txt"}
             )
             assert result.structured_content["tokens"] == 3
+            checked = await client.call_tool(
+                "check_before_read",
+                {"paths": ["sample.txt"], "budget": 10},
+            )
+            assert checked.structured_content["total_tokens"] == 3
+            assert checked.structured_content["decision"] == "within_budget"
 
     asyncio.run(exercise())
