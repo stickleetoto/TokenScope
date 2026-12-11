@@ -103,7 +103,7 @@ The server exposes four read-only tools:
 - `list_allowed_roots`: show the directories this server may inspect.
 - `estimate_file_tokens`: count one file before an agent decides to read it.
 - `estimate_project_tokens`: return project totals and the largest files.
-- `compare_tokenizers`: compare two or three supported OpenAI encodings.
+- `compare_tokenizers`: compare two or three supported OpenAI encodings and return up to 25 largest files by default (`top_files` can be set from 1 to 100).
 
 Relative paths are accepted when exactly one root is configured. With multiple
 roots, use absolute paths. Paths resolving outside the allow-list are rejected.
