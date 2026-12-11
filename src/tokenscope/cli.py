@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .claude_api import count_file_with_claude
 from .compare import Profile, compare_path
 from .exporter import summary_payload
 from .scanner import ProjectScanner
@@ -43,6 +44,17 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--fail-over-budget", action="store_true",
                       help="Exit 3 if the count exceeds --budget")
     scan.add_argument("--no-cache", action="store_true", help="Bypass the local SQLite cache")
+    claude = commands.add_parser(
+        "claude-count", help="Compare a file's local estimate with Anthropic's token-count API"
+    )
+    claude.add_argument("path", type=Path, help="One local text file")
+    claude.add_argument("--model", default="claude-opus-5-5", help="Claude model ID")
+    claude.add_argument("--encoding", choices=tuple(OPENAI_ENCODINGS.values()),
+                        default="o200k_base", help="Local baseline encoding")
+    claude.add_argument("--system", help="Optional system prompt included in Claude's count")
+    claude.add_argument("--json", action="store_true", help="Write results as JSON")
+    claude.add_argument("--send-to-anthropic", action="store_true",
+                        help="Confirm that this file's text may be sent to Anthropic")
     mcp = commands.add_parser("mcp", help="Start the TokenScope MCP server over stdio")
     mcp.add_argument("--root", action="append", type=Path, required=True,
                      help="Allowed directory; repeat to allow more roots")
@@ -67,6 +79,8 @@ def run_cli(argv: list[str]) -> int:
         return run_compare(args)
     if args.command == "mcp":
         return run_mcp(args)
+    if args.command == "claude-count":
+        return run_claude_count(args)
     if args.fail_over_budget and args.budget is None:
         parser.error("--fail-over-budget requires --budget")
     try:
@@ -163,4 +177,35 @@ def run_mcp(args: argparse.Namespace) -> int:
         return 1
     # stdio is a machine protocol: do not print status messages to stdout.
     server.run(transport="stdio")
+    return 0
+
+
+def run_claude_count(args: argparse.Namespace) -> int:
+    if not args.send_to_anthropic:
+        print(
+            "TokenScope: this command sends the selected file text to Anthropic. "
+            "Review the file and add --send-to-anthropic to continue.",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        result = count_file_with_claude(
+            args.path, model=args.model, encoding=args.encoding, system=args.system
+        )
+    except Exception as exc:
+        print(f"TokenScope Claude API test failed: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(result, ensure_ascii=True, indent=2))
+    else:
+        print(f"File: {result['file']}")
+        print(f"Claude model: {result['model']}")
+        print(f"Claude input tokens: {result['claude_input_tokens']:,}")
+        print(f"Local {result['local_encoding']} raw-text estimate: "
+              f"{result['local_raw_text_tokens']:,}")
+        print(f"Difference: {result['difference_tokens']:+,} tokens "
+              f"({result['difference_percent']:+.2f}%)"
+              if result["difference_percent"] is not None else "Difference: n/a")
+        print("Note: Claude's count includes message framing and the optional system prompt; "
+              "the local estimate counts raw file text only.")
     return 0
