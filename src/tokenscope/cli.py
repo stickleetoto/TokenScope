@@ -7,9 +7,6 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .claude_api import count_file_with_claude
-from .claude_benchmark import benchmark_claude
-from .claude_boundary_benchmark import benchmark_message_boundaries
 from .compare import Profile, compare_path
 from .exporter import summary_payload
 from .scanner import ProjectScanner
@@ -46,38 +43,6 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--fail-over-budget", action="store_true",
                       help="Exit 3 if the count exceeds --budget")
     scan.add_argument("--no-cache", action="store_true", help="Bypass the local SQLite cache")
-    claude = commands.add_parser(
-        "claude-count", help="Compare a file's local estimate with Anthropic's token-count API"
-    )
-    claude.add_argument("path", type=Path, help="One local text file")
-    claude.add_argument("--model", default="claude-opus-5-5", help="Claude model ID")
-    claude.add_argument("--encoding", choices=tuple(OPENAI_ENCODINGS.values()),
-                        default="o200k_base", help="Local baseline encoding")
-    claude.add_argument("--system", help="Optional system prompt included in Claude's count")
-    claude.add_argument("--json", action="store_true", help="Write results as JSON")
-    claude.add_argument("--send-to-anthropic", action="store_true",
-                        help="Confirm that this file's text may be sent to Anthropic")
-    benchmark = commands.add_parser(
-        "claude-benchmark", help="Compare Claude token counts on built-in synthetic samples"
-    )
-    benchmark.add_argument("--model", action="append",
-                            help="Claude model ID; repeat to compare up to three models")
-    benchmark.add_argument("--encoding", choices=tuple(OPENAI_ENCODINGS.values()),
-                            default="o200k_base", help="Local baseline encoding")
-    benchmark.add_argument("--json", action="store_true", help="Write benchmark JSON")
-    benchmark.add_argument("--send-to-anthropic", action="store_true",
-                            help="Confirm built-in synthetic samples may be sent to Anthropic")
-    boundary = commands.add_parser(
-        "claude-boundary-benchmark",
-        help="Compare Claude token counts across request and message boundaries",
-    )
-    boundary.add_argument("--model", action="append",
-                          help="Claude model ID; repeat to compare up to three models")
-    boundary.add_argument("--encoding", choices=tuple(OPENAI_ENCODINGS.values()),
-                          default="o200k_base", help="Local baseline encoding")
-    boundary.add_argument("--json", action="store_true", help="Write benchmark JSON")
-    boundary.add_argument("--send-to-anthropic", action="store_true",
-                          help="Confirm built-in synthetic samples may be sent to Anthropic")
     mcp = commands.add_parser("mcp", help="Start the TokenScope MCP server over stdio")
     mcp.add_argument("--root", action="append", type=Path, required=True,
                      help="Allowed directory; repeat to allow more roots")
@@ -102,12 +67,6 @@ def run_cli(argv: list[str]) -> int:
         return run_compare(args)
     if args.command == "mcp":
         return run_mcp(args)
-    if args.command == "claude-count":
-        return run_claude_count(args)
-    if args.command == "claude-benchmark":
-        return run_claude_benchmark(args)
-    if args.command == "claude-boundary-benchmark":
-        return run_claude_boundary_benchmark(args)
     if args.fail_over_budget and args.budget is None:
         parser.error("--fail-over-budget requires --budget")
     try:
@@ -207,118 +166,3 @@ def run_mcp(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_claude_count(args: argparse.Namespace) -> int:
-    if not args.send_to_anthropic:
-        print(
-            "TokenScope: this command sends the selected file text to Anthropic. "
-            "Review the file and add --send-to-anthropic to continue.",
-            file=sys.stderr,
-        )
-        return 2
-    try:
-        result = count_file_with_claude(
-            args.path, model=args.model, encoding=args.encoding, system=args.system
-        )
-    except Exception as exc:
-        print(f"TokenScope Claude API test failed: {exc}", file=sys.stderr)
-        return 1
-    if args.json:
-        print(json.dumps(result, ensure_ascii=True, indent=2))
-    else:
-        print(f"File: {result['file']}")
-        print(f"Claude model: {result['model']}")
-        print(f"Claude input tokens: {result['claude_input_tokens']:,}")
-        print(f"Local {result['local_encoding']} raw-text estimate: "
-              f"{result['local_raw_text_tokens']:,}")
-        print(f"Difference: {result['difference_tokens']:+,} tokens "
-              f"({result['difference_percent']:+.2f}%)"
-              if result["difference_percent"] is not None else "Difference: n/a")
-        print("Note: Claude's count includes message framing and the optional system prompt; "
-              "the local estimate counts raw file text only.")
-    return 0
-
-
-def run_claude_benchmark(args: argparse.Namespace) -> int:
-    if not args.send_to_anthropic:
-        print(
-            "TokenScope: the built-in synthetic benchmark samples will be sent to Anthropic. "
-            "Add --send-to-anthropic to continue.",
-            file=sys.stderr,
-        )
-        return 2
-    try:
-        result = benchmark_claude(models=args.model, encoding=args.encoding)
-    except Exception as exc:
-        print(f"TokenScope Claude benchmark failed: {exc}", file=sys.stderr)
-        return 1
-    if args.json:
-        print(json.dumps(result, ensure_ascii=True, indent=2))
-        return 0
-
-    print(
-        f"Claude synthetic benchmark: {result['sample_count']} samples, "
-        f"{result['request_count']} API requests"
-    )
-    print("Model\tSample\tLocal\tClaude\tDifference")
-    for model_result in result["models"]:
-        for sample in model_result["samples"]:
-            percent = (
-                f"{sample['difference_percent']:+.1f}%"
-                if sample["difference_percent"] is not None else "n/a"
-            )
-            print(
-                f"{model_result['model']}\t{sample['category']}\t"
-                f"{sample['local_tokens']:,}\t{sample['claude_input_tokens']:,}\t"
-                f"{sample['difference_tokens']:+,} ({percent})"
-            )
-        percent = (
-            f"{model_result['difference_percent']:+.1f}%"
-            if model_result["difference_percent"] is not None else "n/a"
-        )
-        print(
-            f"TOTAL {model_result['model']}\t—\t{model_result['local_total_tokens']:,}\t"
-            f"{model_result['claude_total_input_tokens']:,}\t"
-            f"{model_result['difference_tokens']:+,} ({percent})"
-        )
-    print("Only built-in synthetic samples were sent. No local files were read.")
-    print("Claude counts include message structure; compare as workload measurements, "
-          "not pure tokenizer-only counts.")
-    return 0
-
-
-def run_claude_boundary_benchmark(args: argparse.Namespace) -> int:
-    if not args.send_to_anthropic:
-        print(
-            "TokenScope: built-in synthetic samples will be sent to Anthropic. "
-            "Add --send-to-anthropic to continue.",
-            file=sys.stderr,
-        )
-        return 2
-    try:
-        result = benchmark_message_boundaries(models=args.model, encoding=args.encoding)
-    except Exception as exc:
-        print(f"TokenScope Claude boundary benchmark failed: {exc}", file=sys.stderr)
-        return 1
-    if args.json:
-        print(json.dumps(result, ensure_ascii=True, indent=2))
-        return 0
-
-    print(
-        f"Claude message-boundary benchmark: {result['sample_count']} samples, "
-        f"{result['request_count']} API requests"
-    )
-    for model_result in result["models"]:
-        print(f"\nModel: {model_result['model']}")
-        print("Strategy\tRequests\tMessages\tLocal\tClaude\tDifference")
-        for name, item in model_result["strategies"].items():
-            print(
-                f"{name}\t{item['api_requests']}\t{item['message_count']}\t"
-                f"{item['local_tokens']:,}\t{item['claude_input_tokens']:,}\t"
-                f"{item['difference_tokens']:+,}"
-            )
-        print("Deltas (Claude input tokens):")
-        for name, value in model_result["deltas"].items():
-            print(f"  {name}: {value:+,}")
-    print("\nOnly built-in synthetic samples were sent; no local files were read.")
-    print("No model response was generated. Local counts are text-only baselines.")
-    return 0
