@@ -23,7 +23,8 @@ def test_server_exposes_tools_and_answers_in_memory(tmp_path):
 
     async def exercise():
         async with Client(server) as client:
-            tools = await client.list_tools()
+            listed = await client.list_tools()
+            tools = listed[0] if isinstance(listed, tuple) else listed
             names = {tool.name for tool in tools}
             assert names == {
                 "list_allowed_roots",
