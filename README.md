@@ -1,5 +1,7 @@
 # TokenScope
 
+[한국어 빠른 시작](README.ko.md)
+
 **Know your tokens before you read.**
 
 TokenScope is a small, local-first token estimator for AI coding workflows. Its primary purpose is to let an MCP-connected LLM check the estimated token count of selected files **before** using its normal file-reading tools.
