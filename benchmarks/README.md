@@ -2,11 +2,40 @@
 
 Run `python benchmarks/pre_read.py` from a checkout after installing `.[mcp]`.
 The benchmark uses the in-memory MCP client with the file cache disabled. It reads
-ten fixed Python files that are identical in v1.0.0 (bf108eb4) and this change.
+ten Python files from the checkout containing the script. For the historical
+comparison below use the v1.1 tree (bb40c582). The CLI source changed in v1.2.
 To compare releases, run the same script against each installed version in
 separate environments. The script prints the imported package version.
 
-## Observations
+## v1.2 line fitting
+
+Run `python benchmarks/fit_ranges.py` from a checkout with TokenScope installed.
+The first run may download tokenizer vocabularies. Use LF checkout line endings
+to reproduce these numbers. The experiment uses six source files, three start
+positions (first, middle and fifth from last), six budgets (64, 128, 256, 500,
+1,000 and 2,000), and three encodings. Each proposed interval is sliced again
+with Python's text stream and measured with tiktoken's `encode_ordinary`.
+Both code paths use the same vocabulary. The fixed baseline reads up to 40
+physical lines from the same start, clipped at EOF, regardless of budget.
+
+| Encoding | Cases | Fixed 40 over budget | Fit over budget | No fit | Pages at 500 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| o200k_base | 108 | 33 | 0 | 0 | 24 |
+| cl100k_base | 108 | 33 | 0 | 0 | 23 |
+| p50k_base | 108 | 39 | 0 | 0 | 31 |
+
+The separate 500-token pagination check recovered the decoded text of all six
+files for every encoding, with 78 pages in total. This corpus has no first
+line too large for its budget. See the no-fit and mixed-newline unit tests.
+
+The v1.2 MCP tool catalog measured 294 tokens, up from 284 in v1.1. With
+`o200k_base`, `fit-500` used 24 argument tokens and a 116-token reply for
+`scanner.py`. The returned 495-token prefix and the 140-token check together
+exceed 500. Reserve separate space for the exchange and host overhead.
+The 324 cases measure budget compliance. Actual agent task success and total
+billable usage remain unmeasured.
+
+## v1.0 versus v1.1 observations
 
 Python 3.12, MCP 2.4.0, tiktoken 0.14.0, `o200k_base`. Both versions returned
 the same full response counts. Compact mode kept every file's token estimate.

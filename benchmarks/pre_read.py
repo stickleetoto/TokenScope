@@ -39,11 +39,18 @@ async def main(calls: int):
             request = count(json.dumps(args, separators=(",", ":")))
             total = payload["total_tokens"]
             planned = payload.get("plan", {}).get("tokens", total)
+            if args.get("fit"):
+                planned = payload["fit"]["tokens"]
             reply = count(text)
             overhead = catalog + calls * (request + reply)
             print(f"{label},{request},{reply},{total},{planned},{overhead}")
             return total
 
+        tool = next(item for item in listed.tools if item.name == "check_before_read")
+        if "fit" in tool.input_schema["properties"]:
+            await measure("fit-500", {
+                "paths": PATHS[:1], "budget": 500, "compact": True, "fit": True,
+            })
         for size in (1, 5, 10):
             args = {"paths": PATHS[:size], "budget": 32000}
             full = await measure(f"full-{size}", args)
