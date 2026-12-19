@@ -126,19 +126,22 @@ class TokenScopeMCPService:
         for raw_path in paths:
             try:
                 target, root = self._resolve(raw_path)
+                location: dict[str, Any] = {"path": target.relative_to(root).as_posix()}
+                if len(self.roots) > 1:
+                    location["root_index"] = self.roots.index(root)
                 bounds = selections.get(raw_path)
                 if target in seen:
                     if seen[target] != bounds:
                         raise ValueError("Conflicting selections for the same file")
                     files.append({
-                        "path": target.relative_to(root).as_posix(),
+                        **location,
                         "status": "duplicate",
                         "counted": False,
                         "reason": "Already included in the total",
                     })
                     continue
 
-                row = self._estimate_file(scanner, target, root, bounds)
+                row = location | self._estimate_file(scanner, target, root, bounds)
                 seen[target] = bounds
                 total_tokens += row["tokens"]
                 counted += 1
@@ -169,7 +172,7 @@ class TokenScopeMCPService:
             result["plan"] = None if skipped else read_plan(files, budget)
         if compact:
             result["files"] = [
-                {k: v for k, v in row.items() if k in ("path", "tokens", "lines")}
+                {k: v for k, v in row.items() if k in ("path", "root_index", "tokens", "lines")}
                 if row["counted"] else row
                 for row in files
             ]
@@ -191,7 +194,6 @@ class TokenScopeMCPService:
         ):
             raise ValueError("Directory excluded by default scan policy")
         row: dict[str, Any] = {
-            "path": target.relative_to(root).as_posix(),
             "status": "counted",
             "counted": True,
         }

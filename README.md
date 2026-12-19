@@ -149,7 +149,10 @@ plan prioritizes earlier entries and makes no judgment about relevance.
 
 ### `list_allowed_roots`
 
-Lists the directories the server is permitted to inspect.
+Lists the directories the server is permitted to inspect. With multiple roots,
+pass absolute paths. Each counted or duplicate row includes a zero-based
+`root_index` into this list so matching relative paths stay distinguishable.
+The index identifies the root, while plan indexes identify input paths.
 
 ## Tell the agent to check first
 

@@ -132,3 +132,21 @@ def test_empty_and_unicode_line_separator(api, tmp_path):
     (tmp_path / "unicode").write_text("a\u2028b", encoding="utf-8")
     assert not api.check_before_read(["empty"], ranges={"empty": [1, 1]})["complete"]
     assert api.check_before_read(["unicode"], ranges={"unicode": [1, 1]})["total_tokens"] == 3
+
+
+@pytest.mark.parametrize("compact", [False, True])
+def test_same_relative_name_in_two_roots(tmp_path, compact):
+    left = tmp_path / "left"
+    right = tmp_path / "right"
+    left.mkdir()
+    right.mkdir()
+    (left / "a").write_bytes(b"1")
+    (right / "a").write_bytes(b"234")
+    api = TokenScopeMCPService([left, right], counter_factory=lambda _: len)
+    paths = [str(right / "a"), str(left / "a"), str(right / "a")]
+    result = api.check_before_read(paths, compact=compact, budget=2, plan=True)
+    assert [item["root_index"] for item in result["files"]] == [1, 0, 1]
+    assert [item["path"] for item in result["files"]] == ["a", "a", "a"]
+    assert result["plan"]["read"] == [1]
+    assert result["total_tokens"] == 4
+    assert str(tmp_path) not in str(result)
