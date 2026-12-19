@@ -1,11 +1,11 @@
 """Minimal read-only MCP server for pre-read token estimates."""
 
-from __future__ import annotations
-
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from . import __version__
+from .preflight import assess_budget, read_plan, select_lines, validate_ranges
 from .scanner import ProjectScanner
 from .tokenizers import OPENAI_ENCODINGS, TokenCounter, create_tiktoken_counter
 
@@ -92,6 +92,9 @@ class TokenScopeMCPService:
         paths: list[str],
         encoding: str | None = None,
         budget: int | None = None,
+        ranges: dict[str, list[int]] | None = None,
+        compact: bool = False,
+        plan: bool = False,
     ) -> dict[str, Any]:
         """Estimate selected file tokens before an agent reads them.
 
@@ -105,13 +108,17 @@ class TokenScopeMCPService:
         ):
             raise ValueError("Budget must be a positive integer")
 
+        if plan and budget is None:
+            raise ValueError("A read plan requires a budget")
+        selections = validate_ranges(paths, ranges)
         selected = encoding or self.default_encoding
         if selected not in SUPPORTED_ENCODINGS:
             raise ValueError(f"Unsupported encoding: {selected}")
         counter = self.counter_factory(selected)
 
         files: list[dict[str, Any]] = []
-        seen: set[Path] = set()
+        scanner = ProjectScanner(counter, use_cache=self.use_cache)
+        seen: dict[Path, tuple[int, int] | None] = {}
         total_tokens = 0
         counted = 0
         skipped = 0
@@ -119,38 +126,23 @@ class TokenScopeMCPService:
         for raw_path in paths:
             try:
                 target, root = self._resolve(raw_path)
+                bounds = selections.get(raw_path)
                 if target in seen:
+                    if seen[target] != bounds:
+                        raise ValueError("Conflicting selections for the same file")
                     files.append({
-                        "path": self._display_path(target, root),
+                        "path": target.relative_to(root).as_posix(),
                         "status": "duplicate",
                         "counted": False,
                         "reason": "Already included in the total",
                     })
                     continue
 
-                seen.add(target)
-                summary = ProjectScanner(
-                    counter, use_cache=self.use_cache
-                ).scan_file(target)
-                if not summary.files:
-                    reason = (
-                        summary.warnings[0]
-                        if summary.warnings else "File skipped by default scan policy"
-                    )
-                    raise ValueError(reason)
-
-                item = summary.files[0]
-                total_tokens += item.token_count
+                row = self._estimate_file(scanner, target, root, bounds)
+                seen[target] = bounds
+                total_tokens += row["tokens"]
                 counted += 1
-                files.append({
-                    "path": self._display_path(target, root),
-                    "status": "counted",
-                    "counted": True,
-                    "tokens": item.token_count,
-                    "characters": item.character_count,
-                    "bytes": item.size_bytes,
-                    "cache_hit": summary.cache_hits > 0,
-                })
+                files.append(row)
             except (OSError, ValueError, RuntimeError) as exc:
                 skipped += 1
                 files.append({
@@ -160,19 +152,8 @@ class TokenScopeMCPService:
                     "reason": str(exc),
                 })
 
-        budget_result = None
-        decision = "estimated"
-        if budget is not None:
-            remaining = budget - total_tokens
-            decision = "within_budget" if remaining >= 0 else "over_budget"
-            budget_result = {
-                "limit": budget,
-                "remaining": max(0, remaining),
-                "excess": max(0, -remaining),
-                "usage_percent": total_tokens / budget * 100,
-            }
-
-        return {
+        decision, budget_result = assess_budget(total_tokens, budget, skipped == 0)
+        result: dict[str, Any] = {
             "ok": True,
             "complete": skipped == 0,
             "decision": decision,
@@ -183,16 +164,63 @@ class TokenScopeMCPService:
             "total_tokens": total_tokens,
             "budget": budget_result,
             "files": files,
-            "scope_note": SCOPE_NOTE,
-            "read_policy": (
+        }
+        if plan and budget is not None:
+            result["plan"] = None if skipped else read_plan(files, budget)
+        if compact:
+            result["files"] = [
+                {k: v for k, v in row.items() if k in ("path", "tokens", "lines")}
+                if row["counted"] else row
+                for row in files
+            ]
+        else:
+            result["scope_note"] = SCOPE_NOTE
+            result["read_policy"] = (
                 "Estimate only. This tool does not return file contents, block reads, "
                 "or intercept file-reading tools."
-            ),
-        }
+            )
+        return result
 
     @staticmethod
-    def _display_path(path: Path, root: Path) -> str:
-        return path.relative_to(root).as_posix()
+    def _estimate_file(
+        scanner: ProjectScanner, target: Path, root: Path, bounds: tuple[int, int] | None
+    ) -> dict[str, Any]:
+        if any(
+            part in scanner.config.ignored_directories
+            for part in target.relative_to(root).parts[:-1]
+        ):
+            raise ValueError("Directory excluded by default scan policy")
+        row: dict[str, Any] = {
+            "path": target.relative_to(root).as_posix(),
+            "status": "counted",
+            "counted": True,
+        }
+        if bounds is not None:
+            # A slice must never use or populate the whole-file token cache.
+            text, last = select_lines(scanner.read_text_file(target), *bounds)
+            row.update(
+                tokens=max(0, int(scanner.token_counter(text))),
+                lines=[bounds[0], last],
+                characters=len(text),
+                bytes=len(text.encode("utf-8")),
+                cache_hit=False,
+            )
+        else:
+            summary = scanner.scan_file(target)
+            if not summary.files:
+                reason = (
+                    summary.warnings[0]
+                    if summary.warnings else "File skipped by default scan policy"
+                )
+                raise ValueError(reason)
+            item = summary.files[0]
+            row.update(
+                tokens=item.token_count,
+                characters=item.character_count,
+                bytes=item.size_bytes,
+                cache_hit=summary.cache_hits > 0,
+            )
+        return row
 
 
 def create_mcp_server(
@@ -205,6 +233,7 @@ def create_mcp_server(
     """Create the stdio MCP server with only pre-read estimation tools."""
     try:
         from mcp.server import MCPServer
+        from pydantic import StrictBool, StrictInt
     except ImportError as exc:
         raise ImportError(
             "MCP support is optional. Install with: pip install 'tokenscope[mcp]'"
@@ -238,9 +267,15 @@ def create_mcp_server(
     def check_before_read(
         paths: list[str],
         encoding: str | None = None,
-        budget: int | None = None,
+        budget: StrictInt | None = None,
+        ranges: dict[str, list[StrictInt]] | None = None,
+        compact: StrictBool = False,
+        plan: StrictBool = False,
     ) -> dict[str, Any]:
-        """Check token counts for selected files before reading them. Returns no file contents."""
-        return service.check_before_read(paths, encoding, budget)
+        """Estimate file tokens only. ranges maps paths to inclusive [first,last] lines from 1.
+        compact trims metadata. plan needs budget and returns zero-based path indexes in priority
+        order. Incomplete totals are lower bounds. No file contents.
+        """
+        return service.check_before_read(paths, encoding, budget, ranges, compact, plan)
 
     return server
