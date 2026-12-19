@@ -22,6 +22,14 @@ catalog once plus arguments and one text reply, a single one-file call costs
 13 more tokens (384 to 397). A single ten-file call costs 210 fewer (798 to 588).
 Repeated calls can spread that catalog cost across a session.
 
+Run `python benchmarks/pre_read.py --calls 2` to model two identical checks
+per catalog load. The last column, `session_overhead`, is the catalog plus
+the specified number of argument and reply pairs. Each row models an independent
+session. File text is excluded. The script measures each exchange once and
+projects repeat costs, so this calculation assumes no changes in message size.
+For two single-file calls the v1.0 full and v1.1 compact totals are 578 and
+510 tokens respectively, reversing the single-call result.
+
 Two examples illustrate how the host's reading decision affects the total.
 
 - Asking for lines 1–40 of `scanner.py` estimates 275 tokens versus 1,894 for the

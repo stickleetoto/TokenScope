@@ -1,5 +1,6 @@
 """Measure an in-memory MCP exchange on a fixed set of TokenScope source files."""
 
+import argparse
 import asyncio
 import json
 from pathlib import Path
@@ -20,14 +21,14 @@ PATHS = [
 ]
 
 
-async def main():
+async def main(calls: int):
     count = create_tiktoken_counter("o200k_base")
     server = create_mcp_server([ROOT], use_cache=False)
     async with Client(server) as client:
         listed = await client.list_tools()
         catalog = count(listed.model_dump_json(by_alias=True, exclude_none=True))
         print(f"TokenScope {__version__}, o200k_base, tools/list result: {catalog} tokens")
-        print("case,arguments,reply,estimated_file_text,planned_file_text")
+        print("case,arguments,reply,estimated_file_text,planned_file_text,session_overhead")
 
         async def measure(label, args):
             result = await client.call_tool("check_before_read", args)
@@ -38,7 +39,9 @@ async def main():
             request = count(json.dumps(args, separators=(",", ":")))
             total = payload["total_tokens"]
             planned = payload.get("plan", {}).get("tokens", total)
-            print(f"{label},{request},{count(text)},{total},{planned}")
+            reply = count(text)
+            overhead = catalog + calls * (request + reply)
+            print(f"{label},{request},{reply},{total},{planned},{overhead}")
             return total
 
         for size in (1, 5, 10):
@@ -59,4 +62,12 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--calls", type=int, default=1,
+        help="Model this many identical calls per catalog load for each case.",
+    )
+    options = parser.parse_args()
+    if options.calls < 1:
+        parser.error("--calls must be positive")
+    asyncio.run(main(options.calls))
