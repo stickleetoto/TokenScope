@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .fitting import fit_lines
 from .preflight import assess_budget, read_plan, select_lines, validate_ranges
 from .scanner import ProjectScanner
 from .tokenizers import OPENAI_ENCODINGS, TokenCounter, create_tiktoken_counter
@@ -95,6 +96,7 @@ class TokenScopeMCPService:
         ranges: dict[str, list[int]] | None = None,
         compact: bool = False,
         plan: bool = False,
+        fit: bool = False,
     ) -> dict[str, Any]:
         """Estimate selected file tokens before an agent reads them.
 
@@ -108,6 +110,8 @@ class TokenScopeMCPService:
         ):
             raise ValueError("Budget must be a positive integer")
 
+        if fit and (budget is None or len(paths) != 1 or plan):
+            raise ValueError("fit requires one path, a budget and plan=false")
         if plan and budget is None:
             raise ValueError("A read plan requires a budget")
         selections = validate_ranges(paths, ranges)
@@ -116,6 +120,7 @@ class TokenScopeMCPService:
             raise ValueError(f"Unsupported encoding: {selected}")
         counter = self.counter_factory(selected)
 
+        suggestion = None
         files: list[dict[str, Any]] = []
         scanner = ProjectScanner(counter, use_cache=self.use_cache)
         seen: dict[Path, tuple[int, int] | None] = {}
@@ -141,7 +146,11 @@ class TokenScopeMCPService:
                     })
                     continue
 
-                row = location | self._estimate_file(scanner, target, root, bounds)
+                row = location | self._estimate_file(
+                    scanner, target, root, bounds, budget if fit else None
+                )
+                if fit:
+                    suggestion = row.pop("fit")
                 seen[target] = bounds
                 total_tokens += row["tokens"]
                 counted += 1
@@ -168,6 +177,8 @@ class TokenScopeMCPService:
             "budget": budget_result,
             "files": files,
         }
+        if fit:
+            result["fit"] = suggestion
         if plan and budget is not None:
             result["plan"] = None if skipped else read_plan(files, budget)
         if compact:
@@ -186,7 +197,8 @@ class TokenScopeMCPService:
 
     @staticmethod
     def _estimate_file(
-        scanner: ProjectScanner, target: Path, root: Path, bounds: tuple[int, int] | None
+        scanner: ProjectScanner, target: Path, root: Path, bounds: tuple[int, int] | None,
+        fit_budget: int | None,
     ) -> dict[str, Any]:
         if any(
             part in scanner.config.ignored_directories
@@ -197,16 +209,21 @@ class TokenScopeMCPService:
             "status": "counted",
             "counted": True,
         }
-        if bounds is not None:
-            # A slice must never use or populate the whole-file token cache.
-            text, last = select_lines(scanner.read_text_file(target), *bounds)
-            row.update(
-                tokens=max(0, int(scanner.token_counter(text))),
-                lines=[bounds[0], last],
-                characters=len(text),
-                bytes=len(text.encode("utf-8")),
-                cache_hit=False,
-            )
+        if bounds is not None or fit_budget is not None:
+            # Keep the estimate and its suggested prefix on the same snapshot.
+            text = scanner.read_text_file(target)
+            first = 1
+            if bounds is not None:
+                first = bounds[0]
+                text, last = select_lines(text, *bounds)
+                row["lines"] = [first, last]
+            if fit_budget is not None:
+                row["tokens"], row["fit"] = fit_lines(
+                    text, fit_budget, scanner.token_counter, first_line=first
+                )
+            else:
+                row["tokens"] = max(0, int(scanner.token_counter(text)))
+            row.update(characters=len(text), bytes=len(text.encode("utf-8")), cache_hit=False)
         else:
             summary = scanner.scan_file(target)
             if not summary.files:
@@ -273,11 +290,12 @@ def create_mcp_server(
         ranges: dict[str, list[StrictInt]] | None = None,
         compact: StrictBool = False,
         plan: StrictBool = False,
+        fit: StrictBool = False,
     ) -> dict[str, Any]:
-        """Estimate file tokens only. ranges maps paths to inclusive [first,last] lines from 1.
-        compact trims metadata. plan needs budget and returns zero-based path indexes in priority
-        order. Incomplete totals are lower bounds. No file contents.
+        """Estimate text tokens only. ranges uses 1-based inclusive [start,end]. With budget,
+        choose plan (0-based path indexes) or fit (one file, whole-line prefix).
+        Incomplete totals are lower bounds. No contents.
         """
-        return service.check_before_read(paths, encoding, budget, ranges, compact, plan)
+        return service.check_before_read(paths, encoding, budget, ranges, compact, plan, fit)
 
     return server
