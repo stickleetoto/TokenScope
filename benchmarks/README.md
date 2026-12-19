@@ -72,3 +72,7 @@ Counts use compact JSON for arguments, the MCP text reply once, and SDK JSON
 for the tool catalog. They exclude duplicate structured content, host framing,
 server instructions, other tools, history and model output. Hosts may use a
 different representation. These are component counts, not API usage or billing.
+
+## Next experiment
+
+[Paired agent tasks and usage measurement](NEXT.md) describes a proposed v1.3 pilot.
