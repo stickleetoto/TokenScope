@@ -109,6 +109,42 @@ Example arguments:
 - `ranges`: optional mapping from exact input paths to inclusive, one-based line pairs.
 - `compact`: set to `true` to trim metadata and repeated explanations.
 - `plan`: set to `true` with a budget to suggest a reading order.
+- `fit`: set to `true` with one path and a budget to find whole lines you can read.
+
+### Fit a file into the available budget
+
+```json
+{
+  "paths": ["src/tokenscope/scanner.py"],
+  "budget": 500,
+  "fit": true,
+  "compact": true
+}
+```
+
+With `o200k_base` and LF endings, the file costs 1,894 tokens. The top-level
+decision stays `over_budget`. The separate `fit` object suggests lines 1–61
+for 495 tokens and gives `next_line: 62`. Use that range with the host's read
+tool. To resume, set `ranges` to `{"src/tokenscope/scanner.py": [62, 210]}`
+for this 210-line file. A larger end is clipped at EOF. Recheck after edits.
+
+| fit.status | What to do |
+| --- | --- |
+| `full` | Read the entire requested selection. |
+| `partial` | Read only `fit.lines`. Resume at `fit.next_line` if needed. |
+| `no_fit` | The first line alone exceeds the budget. Check `first_line_tokens` before retrying. |
+| `empty` | There are no lines to read. |
+
+For skipped inputs, `complete` is false and `fit` is null. Use either `fit`
+or the multi-file `plan` per call. Fitting reads one eligible file locally,
+bypasses the whole-file cache and counts each candidate prefix as a unit.
+The search keeps a measured fit. Token counts can decrease as text grows,
+so a longer prefix may also fit. Returned line numbers are one-based and
+inclusive. No file content is returned.
+
+Budget only for file text. In the example, the MCP arguments and text reply
+cost another 140 tokens before tool definitions and host formatting.
+[See the 324-case check](benchmarks/README.md#v12-line-fitting).
 
 ### Example with a limited budget
 
@@ -191,7 +227,13 @@ The CLI can inspect a file or directory locally:
 ```powershell
 tokenscope scan . --encoding o200k_base --budget 32000
 tokenscope scan . --json
+tokenscope fit src/tokenscope/scanner.py --budget 500
+tokenscope fit src/tokenscope/scanner.py --budget 500 --start 62 --end 210 --json
 ```
+
+`fit` accepts one local file and an optional `--encoding`. Exit codes are
+0 for full, partial or empty, 1 for inspection errors, 2 for argument errors,
+and 3 if the first line exceeds the budget.
 
 ## Development
 
@@ -203,7 +245,7 @@ python -m compileall -q src/tokenscope
 
 ## Project scope
 
-TokenScope 1.1 is intentionally focused: estimate file token counts before an LLM reads them. It does not attempt automatic read interception, context-window optimization, agent orchestration, or model benchmarking.
+TokenScope 1.2 is intentionally focused: estimate file token counts before an LLM reads them. It does not attempt automatic read interception, context-window optimization, agent orchestration, or model benchmarking.
 
 ## License
 
