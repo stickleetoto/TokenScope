@@ -9,6 +9,8 @@ from pathlib import Path
 from . import __version__
 from .compare import Profile, compare_path
 from .exporter import summary_payload
+from .fitting import fit_lines
+from .preflight import select_lines
 from .scanner import ProjectScanner
 from .tokenizers import (
     OPENAI_ENCODINGS,
@@ -43,6 +45,13 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--fail-over-budget", action="store_true",
                       help="Exit 3 if the count exceeds --budget")
     scan.add_argument("--no-cache", action="store_true", help="Bypass the local SQLite cache")
+    fit = commands.add_parser("fit", help="Find whole lines that fit a file token budget")
+    fit.add_argument("path", type=Path, help="One local text file")
+    fit.add_argument("--budget", type=positive_int, required=True, help="File text tokens")
+    fit.add_argument("--start", type=positive_int, default=1, help="First line, starting at 1")
+    fit.add_argument("--end", type=positive_int, help="Last line, inclusive (default EOF)")
+    fit.add_argument("--encoding", choices=tuple(OPENAI_ENCODINGS.values()), default="o200k_base")
+    fit.add_argument("--json", action="store_true", help="Write the estimate as JSON")
     mcp = commands.add_parser("mcp", help="Start the TokenScope MCP server over stdio")
     mcp.add_argument("--root", action="append", type=Path, required=True,
                      help="Allowed directory; repeat to allow more roots")
@@ -63,6 +72,10 @@ def build_parser() -> argparse.ArgumentParser:
 def run_cli(argv: list[str]) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "fit":
+        if args.end is not None and args.end < args.start:
+            parser.error("--end must be at least --start")
+        return run_fit(args)
     if args.command == "compare":
         return run_compare(args)
     if args.command == "mcp":
@@ -117,6 +130,35 @@ def run_cli(argv: list[str]) -> int:
     if (single_file and not summary.files) or summary.warnings:
         return 1
     return 3 if args.fail_over_budget and over_budget else 0
+
+
+def run_fit(args: argparse.Namespace) -> int:
+    try:
+        counter = create_tiktoken_counter(args.encoding)
+        text = ProjectScanner(counter, use_cache=False).read_text_file(args.path)
+        if args.start != 1 or args.end is not None:
+            text, _ = select_lines(text, args.start, args.end or sys.maxsize)
+        total, fit = fit_lines(text, args.budget, counter, first_line=args.start)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"TokenScope: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps({
+            "tokenizer": args.encoding, "budget": args.budget, "total_tokens": total, "fit": fit,
+        }))
+    elif fit["status"] == "empty":
+        print("Empty file. No lines to read.")
+    elif fit["status"] == "no_fit":
+        print(f"Line {args.start} needs {fit['first_line_tokens']} tokens "
+              f"(budget {args.budget}).")
+    else:
+        start, end = fit["lines"]
+        print(f"Lines {start}-{end} use {fit['tokens']} tokens "
+              f"({fit['remaining']} remaining, {total} in selection).")
+        if fit["next_line"] is not None:
+            print(f"Continue with --start {fit['next_line']}")
+    return 3 if fit["status"] == "no_fit" else 0
 
 
 def run_compare(args: argparse.Namespace) -> int:
